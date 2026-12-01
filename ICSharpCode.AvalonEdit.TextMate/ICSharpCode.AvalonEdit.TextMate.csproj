@@ -1,0 +1,35 @@
+<Project Sdk="LibreWPF.Sdk">
+  <!-- TextMate (VS Code grammar) highlighting for AvalonEdit, kept out of the core package so that
+       users who do not want TextMateSharp do not take the dependency. It is versioned in lockstep
+       with ICSharpCode.AvalonEdit.LibreWPF: the publish workflow checks both against the tag. -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>ICSharpCode.AvalonEdit.TextMate</RootNamespace>
+    <AssemblyName>ICSharpCode.AvalonEdit.TextMate</AssemblyName>
+    <PackageId>ICSharpCode.AvalonEdit.TextMate.LibreWPF</PackageId>
+    <UseWPF>true</UseWPF>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <SignAssembly>true</SignAssembly>
+    <AssemblyOriginatorKeyFile>..\ICSharpCode.AvalonEdit\ICSharpCode.AvalonEdit.snk</AssemblyOriginatorKeyFile>
+    <Company>ic#code</Company>
+    <Copyright>2000-2025 AlphaSierraPapa for the SharpDevelop Team</Copyright>
+    <Description>TextMate grammar highlighting (via TextMateSharp) for the LibreWPF AvalonEdit fork.</Description>
+    <RepositoryUrl>https://github.com/lextudio/AvalonEdit</RepositoryUrl>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <NoWarn>$(NoWarn);NU5104</NoWarn>
+    <Version>6.3.1.123</Version>
+    <AssemblyVersion>6.3.1.123</AssemblyVersion>
+    <FileVersion>6.3.1.123</FileVersion>
+    <DefineConstants>TRACE</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\README.md" Pack="true" PackagePath="\" Link="README.md" />
+    <PackageReference Include="TextMateSharp" Version="3.0.0-preview.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ICSharpCode.AvalonEdit\ICSharpCode.AvalonEdit.csproj" />
+  </ItemGroup>
+</Project>

@@ -47,25 +47,35 @@ jobs:
         shell: pwsh
         run: |
           dotnet restore ICSharpCode.AvalonEdit/ICSharpCode.AvalonEdit.csproj --configfile "$env:RUNNER_TEMP/NuGet.config"
+          dotnet restore ICSharpCode.AvalonEdit.TextMate/ICSharpCode.AvalonEdit.TextMate.csproj --configfile "$env:RUNNER_TEMP/NuGet.config"
           dotnet restore ICSharpCode.AvalonEdit.Tests/ICSharpCode.AvalonEdit.Tests.csproj --configfile "$env:RUNNER_TEMP/NuGet.config"
       - name: Build
-        run: dotnet build ICSharpCode.AvalonEdit/ICSharpCode.AvalonEdit.csproj -c Release --no-restore
+        run: |
+          dotnet build ICSharpCode.AvalonEdit/ICSharpCode.AvalonEdit.csproj -c Release --no-restore
+          dotnet build ICSharpCode.AvalonEdit.TextMate/ICSharpCode.AvalonEdit.TextMate.csproj -c Release --no-restore
       - name: Pack
         shell: pwsh
         run: |
           dotnet pack ICSharpCode.AvalonEdit/ICSharpCode.AvalonEdit.csproj -c Release --no-build -o nupkg
-          [xml]$project = Get-Content ICSharpCode.AvalonEdit/ICSharpCode.AvalonEdit.csproj
-          $version = @($project.Project.PropertyGroup | Where-Object { $_.Version })[0].Version
-          $packages = @(Get-ChildItem nupkg/ICSharpCode.AvalonEdit.LibreWPF.*.nupkg)
-          if ($packages.Count -ne 1 -or $packages[0].Name -ne "ICSharpCode.AvalonEdit.LibreWPF.$version.nupkg") {
-            throw "Expected exactly ICSharpCode.AvalonEdit.LibreWPF.$version.nupkg, found: $($packages.Name -join ', ')."
+          dotnet pack ICSharpCode.AvalonEdit.TextMate/ICSharpCode.AvalonEdit.TextMate.csproj -c Release --no-build -o nupkg
+          # Both packages are versioned in lockstep; each must exist exactly once at that version.
+          $versions = foreach ($path in 'ICSharpCode.AvalonEdit/ICSharpCode.AvalonEdit.csproj', 'ICSharpCode.AvalonEdit.TextMate/ICSharpCode.AvalonEdit.TextMate.csproj') {
+            [xml]$project = Get-Content $path
+            @($project.Project.PropertyGroup | Where-Object { $_.Version })[0].Version
+          }
+          if (@($versions | Select-Object -Unique).Count -ne 1) { throw "AvalonEdit and AvalonEdit.TextMate versions differ: $($versions -join ', ')." }
+          $version = $versions[0]
+          $expected = @("ICSharpCode.AvalonEdit.LibreWPF.$version.nupkg", "ICSharpCode.AvalonEdit.TextMate.LibreWPF.$version.nupkg")
+          $found = @(Get-ChildItem nupkg -Filter '*.nupkg' -File).Name | Sort-Object
+          if (($found -join '|') -ne (($expected | Sort-Object) -join '|')) {
+            throw "Expected exactly $($expected -join ' and '), found: $($found -join ', ')."
           }
       - name: Upload validated package
         if: matrix.name == 'windows-x64'
         uses: actions/upload-artifact@v7
         with:
           name: avalonedit-nupkg
-          path: nupkg/ICSharpCode.AvalonEdit.LibreWPF.*.nupkg
+          path: nupkg/*.nupkg
           if-no-files-found: error
       - name: Test
         if: matrix.test
@@ -88,16 +98,19 @@ jobs:
         shell: pwsh
         run: |
           $expected = "$env:GITHUB_REF_NAME".Substring(1)
-          $package = Get-ChildItem nupkg/ICSharpCode.AvalonEdit.LibreWPF.*.nupkg -ErrorAction Stop
-          if ($package.Name -ne "ICSharpCode.AvalonEdit.LibreWPF.$expected.nupkg") {
-            throw "Tag $env:GITHUB_REF_NAME does not match validated package $($package.Name)."
+          foreach ($name in "ICSharpCode.AvalonEdit.LibreWPF.$expected.nupkg", "ICSharpCode.AvalonEdit.TextMate.LibreWPF.$expected.nupkg") {
+            if (-not (Test-Path (Join-Path nupkg $name))) {
+              throw "Tag $env:GITHUB_REF_NAME does not match the validated packages: $name is missing."
+            }
           }
       - name: Push public package
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $packages = @(Get-ChildItem nupkg -Filter 'ICSharpCode.AvalonEdit.LibreWPF.*.nupkg' -File -ErrorAction Stop)
-          if ($packages.Count -ne 1) { throw "Expected one validated AvalonEdit package, found $($packages.Count)." }
-          dotnet nuget push $packages[0].FullName --api-key $env:GITHUB_TOKEN --source https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json --skip-duplicate
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $packages = @(Get-ChildItem nupkg -Filter '*.nupkg' -File -ErrorAction Stop)
+          if ($packages.Count -ne 2) { throw "Expected two validated AvalonEdit packages, found $($packages.Count)." }
+          foreach ($package in $packages) {
+            dotnet nuget push $package.FullName --api-key $env:GITHUB_TOKEN --source https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json --skip-duplicate
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

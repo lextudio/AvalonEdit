@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <PackageReference Include="TextMateSharp.Grammars" Version="3.0.0-preview.1" />
     <PackageReference Include="NUnit" Version="4.4.0" />
     <PackageReference Include="NUnitLite" Version="4.4.0" />
     <PackageReference Include="NUnit3TestAdapter" Version="5.2.0" />
@@ -27,5 +28,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ICSharpCode.AvalonEdit\ICSharpCode.AvalonEdit.csproj" />
+    <ProjectReference Include="..\ICSharpCode.AvalonEdit.TextMate\ICSharpCode.AvalonEdit.TextMate.csproj" />
   </ItemGroup>
 </Project>

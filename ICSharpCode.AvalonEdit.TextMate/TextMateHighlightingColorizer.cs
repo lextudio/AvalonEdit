@@ -27,7 +27,7 @@ namespace ICSharpCode.AvalonEdit.TextMate
 	/// retained per document line, so multi-line comments and strings are colored correctly even
 	/// when AvalonEdit asks to render a later, virtualized line first.
 	/// </summary>
-	public sealed class TextMateHighlightingColorizer : DocumentColorizingTransformer, IDisposable
+	public sealed class TextMateHighlightingColorizer : DocumentColorizingTransformer, IDisposable, IMinimapColorizer
 	{
 		readonly TextDocument document;
 		readonly TextView textView;
@@ -213,6 +213,21 @@ namespace ICSharpCode.AvalonEdit.TextMate
 					document.GetText(line.Offset + token.StartIndex, Math.Max(0, Math.Min(token.EndIndex, line.Length) - token.StartIndex)),
 					rule == null || rule.foreground == 0 ? null : theme.GetColor(rule.foreground));
 			});
+		}
+
+		/// <inheritdoc/>
+		public IEnumerable<MinimapColorSpan> GetMinimapColors(int lineNumber)
+		{
+			if (failed) return Array.Empty<MinimapColorSpan>();
+			try {
+				return GetTokens(lineNumber).Tokens.Select(token => {
+					var brush = GetStyle(token.Scopes).Brush;
+					return new MinimapColorSpan(token.StartIndex, Math.Max(0, token.EndIndex - token.StartIndex), brush);
+				}).ToArray();
+			} catch (Exception ex) {
+				Fail(ex);
+				return Array.Empty<MinimapColorSpan>();
+			}
 		}
 
 		sealed class TokenStyle

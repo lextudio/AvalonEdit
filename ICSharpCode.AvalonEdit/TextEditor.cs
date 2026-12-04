@@ -96,6 +96,16 @@ namespace ICSharpCode.AvalonEdit
 		}
 
 		#region Document property
+		/// <summary>Controls whether the document minimap is shown.</summary>
+		public static readonly DependencyProperty ShowMinimapProperty = DependencyProperty.Register(
+			nameof(ShowMinimap), typeof(bool), typeof(TextEditor), new FrameworkPropertyMetadata(false));
+
+		/// <summary>Gets or sets whether the document minimap is shown.</summary>
+		public bool ShowMinimap {
+			get { return (bool)GetValue(ShowMinimapProperty); }
+			set { SetValue(ShowMinimapProperty, value); }
+		}
+
 		/// <summary>
 		/// Document property.
 		/// </summary>

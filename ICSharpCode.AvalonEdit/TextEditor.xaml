@@ -12,6 +12,10 @@
 						Background="{TemplateBinding Background}"
 						BorderBrush="{TemplateBinding BorderBrush}"
 						BorderThickness="{TemplateBinding BorderThickness}">
+						<DockPanel LastChildFill="True">
+						<AvalonEdit:Minimap x:Name="PART_Minimap" DockPanel.Dock="Right"
+							Editor="{Binding RelativeSource={RelativeSource TemplatedParent}}"
+							Visibility="Collapsed" />
 						<ScrollViewer
 							Focusable="False"
 							Name="PART_ScrollViewer"
@@ -23,8 +27,12 @@
 							HorizontalContentAlignment="Left"
 							Padding="{TemplateBinding Padding}"
 						/>
+						</DockPanel>
 					</Border>
 					<ControlTemplate.Triggers>
+						<Trigger Property="ShowMinimap" Value="True">
+							<Setter TargetName="PART_Minimap" Property="Visibility" Value="Visible" />
+						</Trigger>
 						<Trigger Property="WordWrap"
 						         Value="True">
 							<Setter TargetName="PART_ScrollViewer"

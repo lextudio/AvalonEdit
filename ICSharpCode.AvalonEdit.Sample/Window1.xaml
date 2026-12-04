@@ -67,6 +67,7 @@
 			<CheckBox IsChecked="{Binding ElementName=textEditor,Path=ShowLineNumbers}">
 				<TextBlock Width="16" TextAlignment="Center">#</TextBlock>
 			</CheckBox>
+			<CheckBox IsChecked="{Binding ElementName=textEditor,Path=ShowMinimap}">Show minimap</CheckBox>
 			<CheckBox IsChecked="{Binding ElementName=textEditor,Path=Options.ShowEndOfLine}">
 				<TextBlock Width="16" TextAlignment="Center">¶</TextBlock>
 			</CheckBox>

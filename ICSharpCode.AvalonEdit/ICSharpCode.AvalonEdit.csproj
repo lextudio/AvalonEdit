@@ -26,6 +26,8 @@
     <!-- The public upstream version is retained by request, while this LibreWPF fork
          intentionally depends on the LibreWPF preview closure. -->
     <NoWarn>$(NoWarn);NU5104</NoWarn>
+    <!-- The local default; the publish workflow overrides Version, AssemblyVersion and FileVersion
+         with the next build number it resolves from the tags. -->
     <Version>6.3.1.123</Version>
     <AssemblyVersion>6.3.1.123</AssemblyVersion>
     <FileVersion>6.3.1.123</FileVersion>

@@ -1,5 +1,9 @@
 name: Build and publish LibreWPF AvalonEdit
 
+# Every push to master publishes both packages at the next build number: the highest
+# v<major>.<minor>.<patch>.<build> tag plus one, and the workflow tags that commit, so a package
+# version is never reused and no csproj edit is needed for a release. A tag push publishes exactly
+# the tagged version, and a manual dispatch behaves like a push. PRs only validate.
 on:
   pull_request:
     branches: [master]
@@ -7,6 +11,11 @@ on:
     branches: [master]
     tags: ['v*']
   workflow_dispatch:
+
+# Publish runs must not race for the same next version; PR runs keep their own group.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'publish' }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -17,8 +26,42 @@ env:
   NuGetPackageSourceCredentials_openavalon-github: Username=${{ github.actor }};Password=${{ secrets.GITHUB_TOKEN }};ValidAuthenticationTypes=Basic
 
 jobs:
+  version:
+    name: Resolve package version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      numeric: ${{ steps.resolve.outputs.numeric }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Resolve the version to publish
+        id: resolve
+        shell: pwsh
+        run: |
+          if ("$env:GITHUB_REF" -like "refs/tags/v*") {
+            $version = "$env:GITHUB_REF_NAME".Substring(1)
+          } else {
+            # The build number lives in the tags. Ignore a prerelease suffix when ranking them so a
+            # suffixed tag cannot make the next number go backwards.
+            $bases = git tag --list 'v*' |
+              ForEach-Object { ($_.Substring(1) -split '-')[0] } |
+              Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' }
+            if (-not $bases) { throw "No v<major>.<minor>.<patch>.<build> tag to derive the next version from." }
+            $latest = $bases | Sort-Object { [version]$_ } | Select-Object -Last 1
+            $parsed = [version]$latest
+            $version = "$($parsed.Major).$($parsed.Minor).$($parsed.Build).$($parsed.Revision + 1)"
+          }
+          if ($version -notmatch '^\d+\.\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+            throw "Unsupported package version: $version"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "numeric=$($version.Split('-')[0])" >> $env:GITHUB_OUTPUT
+
   validate:
     name: Validate (${{ matrix.name }})
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -50,21 +93,20 @@ jobs:
           dotnet restore ICSharpCode.AvalonEdit.TextMate/ICSharpCode.AvalonEdit.TextMate.csproj --configfile "$env:RUNNER_TEMP/NuGet.config"
           dotnet restore ICSharpCode.AvalonEdit.Tests/ICSharpCode.AvalonEdit.Tests.csproj --configfile "$env:RUNNER_TEMP/NuGet.config"
       - name: Build
+        shell: pwsh
         run: |
-          dotnet build ICSharpCode.AvalonEdit/ICSharpCode.AvalonEdit.csproj -c Release --no-restore
-          dotnet build ICSharpCode.AvalonEdit.TextMate/ICSharpCode.AvalonEdit.TextMate.csproj -c Release --no-restore
+          $version = '${{ needs.version.outputs.version }}'
+          $numeric = '${{ needs.version.outputs.numeric }}'
+          dotnet build ICSharpCode.AvalonEdit/ICSharpCode.AvalonEdit.csproj -c Release --no-restore -p:Version=$version -p:AssemblyVersion=$numeric -p:FileVersion=$numeric
+          dotnet build ICSharpCode.AvalonEdit.TextMate/ICSharpCode.AvalonEdit.TextMate.csproj -c Release --no-restore -p:Version=$version -p:AssemblyVersion=$numeric -p:FileVersion=$numeric
       - name: Pack
         shell: pwsh
         run: |
-          dotnet pack ICSharpCode.AvalonEdit/ICSharpCode.AvalonEdit.csproj -c Release --no-build -o nupkg
-          dotnet pack ICSharpCode.AvalonEdit.TextMate/ICSharpCode.AvalonEdit.TextMate.csproj -c Release --no-build -o nupkg
-          # Both packages are versioned in lockstep; each must exist exactly once at that version.
-          $versions = foreach ($path in 'ICSharpCode.AvalonEdit/ICSharpCode.AvalonEdit.csproj', 'ICSharpCode.AvalonEdit.TextMate/ICSharpCode.AvalonEdit.TextMate.csproj') {
-            [xml]$project = Get-Content $path
-            @($project.Project.PropertyGroup | Where-Object { $_.Version })[0].Version
-          }
-          if (@($versions | Select-Object -Unique).Count -ne 1) { throw "AvalonEdit and AvalonEdit.TextMate versions differ: $($versions -join ', ')." }
-          $version = $versions[0]
+          $version = '${{ needs.version.outputs.version }}'
+          $numeric = '${{ needs.version.outputs.numeric }}'
+          dotnet pack ICSharpCode.AvalonEdit/ICSharpCode.AvalonEdit.csproj -c Release --no-build -o nupkg -p:Version=$version -p:AssemblyVersion=$numeric -p:FileVersion=$numeric
+          dotnet pack ICSharpCode.AvalonEdit.TextMate/ICSharpCode.AvalonEdit.TextMate.csproj -c Release --no-build -o nupkg -p:Version=$version -p:AssemblyVersion=$numeric -p:FileVersion=$numeric
+          # Both packages are versioned in lockstep at the version the version job resolved.
           $expected = @("ICSharpCode.AvalonEdit.LibreWPF.$version.nupkg", "ICSharpCode.AvalonEdit.TextMate.LibreWPF.$version.nupkg")
           $found = @(Get-ChildItem nupkg -Filter '*.nupkg' -File).Name | Sort-Object
           if (($found -join '|') -ne (($expected | Sort-Object) -join '|')) {
@@ -83,9 +125,12 @@ jobs:
 
   publish:
     name: Publish GitHub Package
-    needs: validate
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master')
+    needs: [version, validate]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     runs-on: windows-2025
+    permissions:
+      contents: write
+      packages: write
     steps:
       - uses: actions/checkout@v6
       - name: Download validated package
@@ -93,15 +138,14 @@ jobs:
         with:
           name: avalonedit-nupkg
           path: nupkg
-      - name: Verify tag matches package version
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Verify the validated packages
         shell: pwsh
         run: |
-          $expected = "$env:GITHUB_REF_NAME".Substring(1)
-          foreach ($name in "ICSharpCode.AvalonEdit.LibreWPF.$expected.nupkg", "ICSharpCode.AvalonEdit.TextMate.LibreWPF.$expected.nupkg") {
-            if (-not (Test-Path (Join-Path nupkg $name))) {
-              throw "Tag $env:GITHUB_REF_NAME does not match the validated packages: $name is missing."
-            }
+          $version = '${{ needs.version.outputs.version }}'
+          $expected = @("ICSharpCode.AvalonEdit.LibreWPF.$version.nupkg", "ICSharpCode.AvalonEdit.TextMate.LibreWPF.$version.nupkg")
+          $found = @(Get-ChildItem nupkg -Filter '*.nupkg' -File).Name | Sort-Object
+          if (($found -join '|') -ne (($expected | Sort-Object) -join '|')) {
+            throw "Expected exactly $($expected -join ' and '), found: $($found -join ', ')."
           }
       - name: Push public package
         shell: pwsh
@@ -114,3 +158,10 @@ jobs:
             dotnet nuget push $package.FullName --api-key $env:GITHUB_TOKEN --source https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json --skip-duplicate
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+      - name: Tag the published version
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        shell: pwsh
+        run: |
+          $tag = "v${{ needs.version.outputs.version }}"
+          git tag $tag
+          git push origin $tag

@@ -164,6 +164,26 @@ namespace ICSharpCode.AvalonEdit.TextMate
 		}
 
 		[Test]
+		public void OverlongLine_IsNotTokenizedAndHandsTheRuleStackOn()
+		{
+			// Tokenized, the second line would open a block comment that swallows the third.
+			string longLine = "/* " + new string('x', TextMateHighlightingColorizer.MaximumTokenizedLineLength);
+			var colorizer = CreateCSharpColorizer("class A { }\n" + longLine + "\nclass B { }", out var textView);
+			var document = (TextDocument)textView.Document;
+			string keyword = ColorOf(colorizer, 1, "class");
+
+			Assert.That(ColorOf(colorizer, 3, "class"), Is.EqualTo(keyword));
+			Assert.That(colorizer.GetTokenColors(2), Is.Empty);
+			Assert.That(colorizer.TokenizedLineCount, Is.EqualTo(2));
+
+			// Shortened to the limit, the line is tokenized and its comment reaches the next line.
+			var line = document.GetLineByNumber(2);
+			document.Remove(line.EndOffset - 3, 3);
+			WaitForLastLine(colorizer, document, keyword, isKeyword: false);
+			Assert.That(colorizer.GetTokenColors(2), Is.Not.Empty);
+		}
+
+		[Test]
 		public void Failure_RaisesFailedAndRemovesTheColorizer()
 		{
 			var colorizer = CreateCSharpColorizer("class A { }", out var textView);

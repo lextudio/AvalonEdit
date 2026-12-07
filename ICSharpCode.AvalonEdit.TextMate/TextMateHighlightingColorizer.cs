@@ -42,6 +42,13 @@ namespace ICSharpCode.AvalonEdit.TextMate
 		int lineCountBeforeChange;
 		int tokenizedLineCount;
 		const int MaximumCachedLines = 2000;
+		/// <summary>
+		/// Lines longer than this (in characters) are not tokenized: they get no colors and hand the
+		/// rule stack on unchanged. A minified file's single huge line would otherwise exceed the
+		/// tokenization time limit again and again and disable highlighting for the whole document.
+		/// The value is VS Code's default <c>editor.maxTokenizationLineLength</c>.
+		/// </summary>
+		public const int MaximumTokenizedLineLength = 20000;
 		const int MaximumLinesTokenizedPerRender = 512;
 		static readonly TimeSpan MaximumTokenizeTimePerRender = TimeSpan.FromMilliseconds(100);
 		bool failed;
@@ -243,9 +250,14 @@ namespace ICSharpCode.AvalonEdit.TextMate
 					state = known.NextState;
 					continue;
 				}
+				var line = document.GetLineByNumber(current);
+				if (line.Length > MaximumTokenizedLineLength) {
+					// Costs nothing, so it does not count against the pass budget either.
+					Store(current, new LineTokens(Array.Empty<IToken>(), state, state));
+					continue;
+				}
 				if (tokenized >= MaximumLinesTokenizedPerRender || passBudget.Elapsed > MaximumTokenizeTimePerRender)
 					return Unfinished(lineNumber);
-				var line = document.GetLineByNumber(current);
 				var resultForLine = grammar.TokenizeLine(document.GetText(line), state, TimeSpan.FromMilliseconds(50));
 				// A line cut short by the timeout carries truncated tokens and a mid-line rule
 				// stack; caching it would mis-color every later line. Treat it as a failure.
@@ -258,18 +270,10 @@ namespace ICSharpCode.AvalonEdit.TextMate
 					return Unfinished(lineNumber);
 				}
 				consecutiveTimeouts = 0;
-				lines[current] = new LineTokens(resultForLine.Tokens, state, resultForLine.RuleStack);
+				Store(current, new LineTokens(resultForLine.Tokens, state, resultForLine.RuleStack));
 				state = resultForLine.RuleStack;
 				tokenized++;
 				tokenizedLineCount++;
-				dirtyLines.Remove(current);
-				// The next line stays valid when it was tokenized from this same state: that is
-				// where re-tokenization after an edit stops. Otherwise it is stale, and it may
-				// be on screen with its old colors (TextView redraws only the changed lines).
-				if (lines.TryGetValue(current + 1, out var next) && !Equals(next.StartState, state)) {
-					dirtyLines.Add(current + 1);
-					ScheduleRedraw();
-				}
 			}
 			// Trim the entries farthest from the requested line, never the one just computed.
 			while (lines.Count > MaximumCachedLines) {
@@ -278,6 +282,19 @@ namespace ICSharpCode.AvalonEdit.TextMate
 			}
 			lastActivityTicks = System.Diagnostics.Stopwatch.GetTimestamp();
 			return lines[lineNumber];
+		}
+
+		void Store(int lineNumber, LineTokens tokens)
+		{
+			lines[lineNumber] = tokens;
+			dirtyLines.Remove(lineNumber);
+			// The next line stays valid when it was tokenized from this same state: that is where
+			// re-tokenization after an edit stops. Otherwise it is stale, and it may be on screen
+			// with its old colors (TextView redraws only the changed lines).
+			if (lines.TryGetValue(lineNumber + 1, out var next) && !Equals(next.StartState, tokens.NextState)) {
+				dirtyLines.Add(lineNumber + 1);
+				ScheduleRedraw();
+			}
 		}
 
 		// Lines left untokenized by the budget are retried in a later pass.

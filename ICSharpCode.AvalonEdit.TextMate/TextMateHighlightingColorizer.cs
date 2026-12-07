@@ -26,6 +26,11 @@ namespace ICSharpCode.AvalonEdit.TextMate
 	/// Applies TextMate grammar tokens to AvalonEdit visual lines.  The TextMate rule stack is
 	/// retained per document line, so multi-line comments and strings are colored correctly even
 	/// when AvalonEdit asks to render a later, virtualized line first.
+	/// <para>
+	/// Rendering tokenizes only a small budget of lines on the UI thread. A longer run, such as
+	/// the lines before a position jumped to in a large file, is tokenized by a background job on
+	/// a snapshot of the document, and its results are merged on the UI thread as they arrive.
+	/// </para>
 	/// </summary>
 	public sealed class TextMateHighlightingColorizer : DocumentColorizingTransformer, IDisposable, IMinimapColorizer
 	{
@@ -49,8 +54,22 @@ namespace ICSharpCode.AvalonEdit.TextMate
 		/// The value is VS Code's default <c>editor.maxTokenizationLineLength</c>.
 		/// </summary>
 		public const int MaximumTokenizedLineLength = 20000;
-		const int MaximumLinesTokenizedPerRender = 512;
-		static readonly TimeSpan MaximumTokenizeTimePerRender = TimeSpan.FromMilliseconds(100);
+		// What rendering may tokenize on the UI thread in one pass; the rest goes to a background job.
+		const int MaximumLinesTokenizedPerRender = 128;
+		static readonly TimeSpan MaximumTokenizeTimePerRender = TimeSpan.FromMilliseconds(25);
+		// A background job hands its lines over in batches of this size or duration.
+		const int BackgroundBatchLines = 256;
+		static readonly TimeSpan BackgroundBatchTime = TimeSpan.FromMilliseconds(30);
+		static readonly TimeSpan LineTimeLimit = TimeSpan.FromMilliseconds(50);
+		static readonly char[] NewLineCharacters = { '\r', '\n' };
+		// A grammar is not safe for concurrent use, and editors of the same language share one, so
+		// every colorizer's UI thread and background job hold this one lock while they tokenize a
+		// line.
+		static readonly object grammarLock = new object();
+		// UI thread only. At most one job runs; a replaced or cancelled job delivers nothing more.
+		BackgroundJob currentJob;
+		int lastRequestedLine = 1;
+		bool disposed;
 		bool failed;
 		// One tokenization budget per render pass. A pass is the run of ColorizeLine calls with
 		// no more than PassGap between them; every line of the pass shares the same budget.
@@ -80,7 +99,7 @@ namespace ICSharpCode.AvalonEdit.TextMate
 
 		/// <summary>Test hook: the number of lines tokenized by the grammar so far.</summary>
 		[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
-		public int TokenizedLineCount => tokenizedLineCount;
+		public int TokenizedLineCount => System.Threading.Volatile.Read(ref tokenizedLineCount);
 
 		void DocumentChanging(object sender, DocumentChangeEventArgs e)
 		{
@@ -92,11 +111,22 @@ namespace ICSharpCode.AvalonEdit.TextMate
 		// differs from the one they were tokenized with.
 		void DocumentChanged(object sender, DocumentChangeEventArgs e)
 		{
+			int firstChangedLine = document.GetLineByOffset(Math.Min(e.Offset, document.TextLength)).LineNumber;
+			// The render after an edit is a new pass: the edited line is tokenized at once, however
+			// recently the last pass ended.
+			passBudget.Reset();
+			// The job works on a snapshot taken before this change. Its lines before the change
+			// are still right (same text, same numbers); anything from the change on is not.
+			var job = currentJob;
+			if (job != null) {
+				job.InvalidFromLine = Math.Min(job.InvalidFromLine, firstChangedLine);
+				if (firstChangedLine <= job.Target)
+					job.Cancellation.Cancel();
+			}
 			if (lines.Count == 0) {
 				dirtyLines.Clear();
 				return;
 			}
-			int firstChangedLine = document.GetLineByOffset(Math.Min(e.Offset, document.TextLength)).LineNumber;
 			if (firstChangedLine > lines.Keys[lines.Count - 1])
 				return;
 			int lastChangedLine = document.GetLineByOffset(Math.Min(e.Offset + e.InsertionLength, document.TextLength)).LineNumber;
@@ -133,6 +163,8 @@ namespace ICSharpCode.AvalonEdit.TextMate
 
 		public void Dispose()
 		{
+			disposed = true;
+			AbandonJob();
 			document.Changing -= DocumentChanging;
 			document.Changed -= DocumentChanged;
 			lines.Clear();
@@ -178,6 +210,7 @@ namespace ICSharpCode.AvalonEdit.TextMate
 			if (failed)
 				return;
 			failed = true;
+			AbandonJob();
 			System.Diagnostics.Trace.TraceWarning($"TextMate tokenization failed for '{document.FileName}': {ex}");
 			document.Changing -= DocumentChanging;
 			document.Changed -= DocumentChanged;
@@ -213,18 +246,18 @@ namespace ICSharpCode.AvalonEdit.TextMate
 			return found;
 		}
 
-		// The answer while a line cannot be tokenized in this pass: its previous tokens when it
-		// still has them (its text is unchanged, only its start state is unverified), so that an
-		// edit far above does not blank the visible lines until tokenization catches up.
-		LineTokens Unfinished(int lineNumber)
+		// The answer while a line is not tokenized yet: its previous tokens when it still has them
+		// (its text is unchanged, only its start state is unverified), so that an edit far above
+		// does not blank the visible lines until tokenization catches up.
+		LineTokens Pending(int lineNumber)
 		{
 			lastActivityTicks = System.Diagnostics.Stopwatch.GetTimestamp();
-			ScheduleRedraw();
 			return lines.TryGetValue(lineNumber, out var stale) ? stale : LineTokens.Empty;
 		}
 
 		LineTokens GetTokens(int lineNumber)
 		{
+			lastRequestedLine = lineNumber;
 			int firstDirtyLine = FirstDirtyLine;
 			if (lineNumber < firstDirtyLine && lines.TryGetValue(lineNumber, out var result))
 				return result;
@@ -250,15 +283,29 @@ namespace ICSharpCode.AvalonEdit.TextMate
 					state = known.NextState;
 					continue;
 				}
+				// The running job has not reached the requested line yet and will deliver it. (The
+				// lines it has passed may be missing here: far from the screen they are not kept.)
+				var job = currentJob;
+				if (job != null && !job.Cancellation.IsCancellationRequested
+				    && lineNumber > job.DeliveredThrough && lineNumber < job.InvalidFromLine) {
+					if (lineNumber > job.Target)
+						job.Target = lineNumber;
+					return Pending(lineNumber);
+				}
 				var line = document.GetLineByNumber(current);
 				if (line.Length > MaximumTokenizedLineLength) {
 					// Costs nothing, so it does not count against the pass budget either.
 					Store(current, new LineTokens(Array.Empty<IToken>(), state, state));
 					continue;
 				}
-				if (tokenized >= MaximumLinesTokenizedPerRender || passBudget.Elapsed > MaximumTokenizeTimePerRender)
-					return Unfinished(lineNumber);
-				var resultForLine = grammar.TokenizeLine(document.GetText(line), state, TimeSpan.FromMilliseconds(50));
+				if (tokenized >= MaximumLinesTokenizedPerRender || passBudget.Elapsed > MaximumTokenizeTimePerRender) {
+					StartJob(current, line.Offset, state, lineNumber);
+					return Pending(lineNumber);
+				}
+				ITokenizeLineResult resultForLine;
+				string text = document.GetText(line);
+				lock (grammarLock)
+					resultForLine = grammar.TokenizeLine(text, state, LineTimeLimit);
 				// A line cut short by the timeout carries truncated tokens and a mid-line rule
 				// stack; caching it would mis-color every later line. Treat it as a failure.
 				if (StoppedEarly(resultForLine)) {
@@ -267,37 +314,194 @@ namespace ICSharpCode.AvalonEdit.TextMate
 					// when the line keeps timing out.
 					if (++consecutiveTimeouts >= MaximumConsecutiveTimeouts)
 						throw new TimeoutException($"TextMate tokenization of line {current} repeatedly exceeded its time limit.");
-					return Unfinished(lineNumber);
+					ScheduleRedraw();
+					return Pending(lineNumber);
 				}
 				consecutiveTimeouts = 0;
 				Store(current, new LineTokens(resultForLine.Tokens, state, resultForLine.RuleStack));
 				state = resultForLine.RuleStack;
 				tokenized++;
-				tokenizedLineCount++;
+				System.Threading.Interlocked.Increment(ref tokenizedLineCount);
 			}
-			// Trim the entries farthest from the requested line, never the one just computed.
+			TrimCache(lineNumber);
+			lastActivityTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+			return lines[lineNumber];
+		}
+
+		// Drops the entries farthest from the given line, never that line itself.
+		void TrimCache(int lineNumber)
+		{
 			while (lines.Count > MaximumCachedLines) {
 				int first = lines.Keys[0], last = lines.Keys[lines.Count - 1];
 				lines.RemoveAt(Math.Abs(lineNumber - first) >= Math.Abs(last - lineNumber) ? 0 : lines.Count - 1);
 			}
-			lastActivityTicks = System.Diagnostics.Stopwatch.GetTimestamp();
-			return lines[lineNumber];
+		}
+
+		sealed class BackgroundJob
+		{
+			public BackgroundJob(int startLine, int target)
+			{
+				StartLine = startLine;
+				DeliveredThrough = startLine - 1;
+				target_ = target;
+			}
+
+			public readonly System.Threading.CancellationTokenSource Cancellation = new System.Threading.CancellationTokenSource();
+			public readonly int StartLine;
+			int target_;
+			/// <summary>The last line to tokenize; the UI thread may raise it while the job runs.</summary>
+			public int Target {
+				get => System.Threading.Volatile.Read(ref target_);
+				set => System.Threading.Volatile.Write(ref target_, value);
+			}
+			// UI thread only.
+			/// <summary>The job's lines from this one on are not accepted (the document changed there).</summary>
+			public int InvalidFromLine = int.MaxValue;
+			public int DeliveredThrough;
+		}
+
+		void AbandonJob()
+		{
+			var job = currentJob;
+			if (job == null)
+				return;
+			currentJob = null;
+			job.InvalidFromLine = 0;
+			job.Cancellation.Cancel();
+		}
+
+		// Tokenizes from startLine (at startOffset, entered with state) to targetLine off the UI thread.
+		void StartJob(int startLine, int startOffset, IStateStack state, int targetLine)
+		{
+			AbandonJob();
+			var job = new BackgroundJob(startLine, targetLine);
+			currentJob = job;
+			var snapshot = document.CreateSnapshot();
+			// The start states of the lines cached after the start: the job stops at the first
+			// one it reaches with that same state, as rendering does after an edit.
+			var knownStartStates = new Dictionary<int, IStateStack>();
+			for (int i = IndexOfLastCachedLineBefore(startLine + 1) + 1; i < lines.Count; i++)
+				knownStartStates.Add(lines.Keys[i], lines.Values[i].StartState);
+			System.Threading.Tasks.Task.Run(() => RunJob(job, snapshot, startOffset, state, knownStartStates));
+		}
+
+		// Background thread. Touches only the snapshot, the grammar (under its lock) and the job's
+		// thread-safe members; everything else happens in MergeBatch on the UI thread.
+		void RunJob(BackgroundJob job, ITextSource snapshot, int offset, IStateStack state, Dictionary<int, IStateStack> knownStartStates)
+		{
+			var batch = new List<KeyValuePair<int, LineTokens>>();
+			var batchTime = System.Diagnostics.Stopwatch.StartNew();
+			bool stoppedEarly = false;
+			Exception error = null;
+			try {
+				int textLength = snapshot.TextLength;
+				var cancellation = job.Cancellation.Token;
+				for (int lineNumber = job.StartLine; lineNumber <= job.Target && offset <= textLength && !cancellation.IsCancellationRequested; lineNumber++) {
+					int end = snapshot.IndexOfAny(NewLineCharacters, offset, textLength - offset);
+					bool lastLine = end < 0;
+					if (lastLine)
+						end = textLength;
+					LineTokens tokens;
+					if (end - offset > MaximumTokenizedLineLength) {
+						tokens = new LineTokens(Array.Empty<IToken>(), state, state);
+					} else {
+						string text = snapshot.GetText(offset, end - offset);
+						ITokenizeLineResult result;
+						lock (grammarLock)
+							result = grammar.TokenizeLine(text, state, LineTimeLimit);
+						if (StoppedEarly(result)) {
+							stoppedEarly = true;
+							break;
+						}
+						tokens = new LineTokens(result.Tokens, state, result.RuleStack);
+						System.Threading.Interlocked.Increment(ref tokenizedLineCount);
+					}
+					state = tokens.NextState;
+					batch.Add(new KeyValuePair<int, LineTokens>(lineNumber, tokens));
+					if (lastLine || (knownStartStates.TryGetValue(lineNumber + 1, out var known) && Equals(known, state)))
+						break;
+					offset = end + (snapshot.GetCharAt(end) == '\r' && end + 1 < textLength && snapshot.GetCharAt(end + 1) == '\n' ? 2 : 1);
+					if (batch.Count >= BackgroundBatchLines || batchTime.Elapsed > BackgroundBatchTime) {
+						var delivered = batch;
+						textView.Dispatcher.BeginInvoke(new Action(() => MergeBatch(job, delivered, false, false, null)), System.Windows.Threading.DispatcherPriority.Background);
+						batch = new List<KeyValuePair<int, LineTokens>>();
+						batchTime.Restart();
+					}
+				}
+			} catch (Exception ex) {
+				error = ex;
+			}
+			textView.Dispatcher.BeginInvoke(new Action(() => MergeBatch(job, batch, true, stoppedEarly, error)), System.Windows.Threading.DispatcherPriority.Background);
+		}
+
+		// UI thread. Takes over the lines of a batch that are still valid, in order.
+		void MergeBatch(BackgroundJob job, List<KeyValuePair<int, LineTokens>> batch, bool final, bool stoppedEarly, Exception error)
+		{
+			bool current = currentJob == job;
+			if (final) {
+				if (current)
+					currentJob = null;
+				job.Cancellation.Dispose();
+			}
+			if (!current || failed || disposed)
+				return;
+			try {
+				bool redraw = false;
+				foreach (var entry in batch) {
+					if (entry.Key >= job.InvalidFromLine)
+						break;
+					job.DeliveredThrough = entry.Key;
+					consecutiveTimeouts = 0;
+					// With the cache full, a line far from what is on screen would be trimmed at
+					// once: only apply what its tokenization means for the cache (its old entry
+					// and marker go, the next line is verified against its state).
+					if (lines.Count < MaximumCachedLines || Math.Abs(entry.Key - lastRequestedLine) <= MaximumCachedLines / 2) {
+						Store(entry.Key, entry.Value);
+						redraw = true;
+					} else {
+						lines.Remove(entry.Key);
+						VerifyNextLine(entry.Key, entry.Value.NextState);
+					}
+				}
+				TrimCache(lastRequestedLine);
+				if (final) {
+					if (error != null)
+						throw error;
+					if (stoppedEarly && job.DeliveredThrough + 1 < job.InvalidFromLine
+					    && ++consecutiveTimeouts >= MaximumConsecutiveTimeouts)
+						throw new TimeoutException($"TextMate tokenization of line {job.DeliveredThrough + 1} repeatedly exceeded its time limit.");
+					// Cut short (changed document, time limit, target raised too late): the next
+					// render asks again and starts a job from what is cached now.
+					if (job.DeliveredThrough < job.Target)
+						redraw = true;
+				}
+				if (redraw)
+					textView.Redraw();
+			} catch (Exception ex) {
+				Fail(ex);
+			}
 		}
 
 		void Store(int lineNumber, LineTokens tokens)
 		{
 			lines[lineNumber] = tokens;
+			VerifyNextLine(lineNumber, tokens.NextState);
+		}
+
+		// lineNumber was tokenized and left nextState. The next line stays valid when it was
+		// tokenized from this same state: that is where re-tokenization after an edit stops.
+		// Otherwise it is stale, and it may be on screen with its old colors (TextView redraws
+		// only the changed lines).
+		void VerifyNextLine(int lineNumber, IStateStack nextState)
+		{
 			dirtyLines.Remove(lineNumber);
-			// The next line stays valid when it was tokenized from this same state: that is where
-			// re-tokenization after an edit stops. Otherwise it is stale, and it may be on screen
-			// with its old colors (TextView redraws only the changed lines).
-			if (lines.TryGetValue(lineNumber + 1, out var next) && !Equals(next.StartState, tokens.NextState)) {
+			if (lines.TryGetValue(lineNumber + 1, out var next) && !Equals(next.StartState, nextState)) {
 				dirtyLines.Add(lineNumber + 1);
 				ScheduleRedraw();
 			}
 		}
 
-		// Lines left untokenized by the budget are retried in a later pass.
+		// A line that timed out is retried in a later pass.
 		void ScheduleRedraw()
 		{
 			if (redrawScheduled || failed)

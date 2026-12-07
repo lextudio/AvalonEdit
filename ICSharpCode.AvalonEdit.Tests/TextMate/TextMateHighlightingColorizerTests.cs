@@ -27,16 +27,26 @@ namespace ICSharpCode.AvalonEdit.TextMate
 			return colorizer;
 		}
 
-		// A cold grammar may time out its first lines; the colorizer then answers with no tokens
-		// and expects a later pass, so retry like a repeated render would.
+		static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+
+		// Lets a scheduled redraw and the batches of a background job run.
+		static void Pump()
+		{
+			System.Threading.Thread.Sleep(2);
+			Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+		}
+
+		// A line beyond the render budget is tokenized by a background job, and a cold grammar may
+		// time out its first lines; the colorizer then answers with no tokens and expects a later
+		// pass, so ask again like a repeated render would.
 		static string ColorOf(TextMateHighlightingColorizer colorizer, int line, string text)
 		{
-			for (int i = 0; i < 100; i++) {
+			var watch = System.Diagnostics.Stopwatch.StartNew();
+			while (watch.Elapsed < Patience) {
 				var token = colorizer.GetTokenColors(line).FirstOrDefault(t => t.Text == text);
 				if (token != null)
 					return token.Foreground;
-				// Let the scheduled redraw run: it starts the next pass with a fresh budget.
-				Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+				Pump();
 			}
 			Assert.Fail($"No token '{text}' on line {line}.");
 			return null;
@@ -89,11 +99,14 @@ namespace ICSharpCode.AvalonEdit.TextMate
 		// is not a token of its own.
 		static void WaitForLastLine(TextMateHighlightingColorizer colorizer, TextDocument document, string keyword, bool isKeyword)
 		{
-			for (int i = 0; i < 100; i++) {
-				bool keywordNow = colorizer.GetTokenColors(document.LineCount).Any(t => t.Text == "class" && t.Foreground == keyword);
-				if (keywordNow == isKeyword)
+			var watch = System.Diagnostics.Stopwatch.StartNew();
+			while (watch.Elapsed < Patience) {
+				// No tokens at all means "not tokenized yet", not "not a keyword".
+				var tokens = colorizer.GetTokenColors(document.LineCount).ToArray();
+				bool keywordNow = tokens.Any(t => t.Text == "class" && t.Foreground == keyword);
+				if (tokens.Length > 0 && keywordNow == isKeyword)
 					return;
-				Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+				Pump();
 			}
 			Assert.Fail("The last line never reached the expected colour.");
 		}
@@ -181,6 +194,96 @@ namespace ICSharpCode.AvalonEdit.TextMate
 			document.Remove(line.EndOffset - 3, 3);
 			WaitForLastLine(colorizer, document, keyword, isKeyword: false);
 			Assert.That(colorizer.GetTokenColors(2), Is.Not.Empty);
+		}
+
+		const int LargeDocumentLines = 30000;
+
+		static TextMateHighlightingColorizer CreateLargeDocument(out TextDocument document)
+		{
+			var text = string.Join("\n", Enumerable.Repeat("class A { }", LargeDocumentLines));
+			var colorizer = CreateCSharpColorizer(text, out var textView);
+			document = (TextDocument)textView.Document;
+			return colorizer;
+		}
+
+		[Test]
+		public void FarLine_IsTokenizedInTheBackgroundExactlyOnce()
+		{
+			var colorizer = CreateLargeDocument(out var document);
+
+			// The request itself returns after the render budget, long before the last line.
+			colorizer.GetTokenColors(document.LineCount).ToArray();
+			Assert.That(colorizer.TokenizedLineCount, Is.LessThan(LargeDocumentLines));
+
+			Assert.That(ColorOf(colorizer, document.LineCount, "class"), Is.Not.Null.And.Not.Empty);
+			Assert.That(colorizer.TokenizedLineCount, Is.EqualTo(LargeDocumentLines));
+			// The lines near the requested one are cached now.
+			Assert.That(colorizer.GetTokenColors(document.LineCount - 500), Is.Not.Empty);
+			Assert.That(colorizer.TokenizedLineCount, Is.EqualTo(LargeDocumentLines));
+		}
+
+		[Test]
+		public void EditAboveARunningBackgroundJob_StillColorsTheTargetFromTheNewText()
+		{
+			var colorizer = CreateLargeDocument(out var document);
+			string keyword = ColorOf(colorizer, 1, "class");
+
+			// Start the job, then open a comment near the top before it can have finished.
+			colorizer.GetTokenColors(document.LineCount).ToArray();
+			document.Insert(document.GetLineByNumber(200).Offset, "/* ");
+			WaitForLastLine(colorizer, document, keyword, isKeyword: false);
+			Assert.That(ColorOf(colorizer, 199, "class"), Is.EqualTo(keyword));
+
+			document.Insert(document.GetLineByNumber(document.LineCount - 1).Offset, "*/ ");
+			WaitForLastLine(colorizer, document, keyword, isKeyword: true);
+		}
+
+		[Test]
+		public void EditBelowARunningBackgroundJobsTarget_KeepsItsWork()
+		{
+			var colorizer = CreateLargeDocument(out var document);
+			string keyword = ColorOf(colorizer, 1, "class");
+
+			colorizer.GetTokenColors(LargeDocumentLines / 2).ToArray();
+			document.Insert(document.GetLineByNumber(document.LineCount).Offset, "// ");
+			Assert.That(ColorOf(colorizer, LargeDocumentLines / 2, "class"), Is.EqualTo(keyword));
+			Assert.That(colorizer.TokenizedLineCount, Is.EqualTo(LargeDocumentLines / 2));
+		}
+
+		[Test]
+		public void BackgroundJob_StopsWhereTheCachedLinesAreStillValid()
+		{
+			// More lines than one render pass tokenizes, all cached.
+			const int count = 1500;
+			var text = string.Join("\n", Enumerable.Repeat("class A { }", count));
+			var colorizer = CreateCSharpColorizer(text, out var textView);
+			var document = (TextDocument)textView.Document;
+			string keyword = ColorOf(colorizer, count, "class");
+			Assert.That(colorizer.TokenizedLineCount, Is.EqualTo(count));
+
+			// A comment over 400 lines: the job that re-tokenizes them must not go on to the end.
+			document.Insert(document.GetLineByNumber(401).Offset, "*/ ");
+			document.Insert(document.GetLineByNumber(2).Offset, "/* ");
+			// Until the job has passed it, a line keeps its previous tokens.
+			var watch = System.Diagnostics.Stopwatch.StartNew();
+			while (colorizer.GetTokenColors(400).Any(t => t.Text == "class") && watch.Elapsed < Patience)
+				Pump();
+			Assert.That(colorizer.GetTokenColors(400), Is.Not.Empty);
+			Assert.That(colorizer.GetTokenColors(400).Any(t => t.Text == "class"), Is.False);
+			Assert.That(ColorOf(colorizer, 401, "class"), Is.EqualTo(keyword));
+			Assert.That(ColorOf(colorizer, count, "class"), Is.EqualTo(keyword));
+			Assert.That(colorizer.TokenizedLineCount, Is.EqualTo(count + 400));
+		}
+
+		[Test]
+		public void Dispose_WhileABackgroundJobRuns_DeliversNothingMore()
+		{
+			var colorizer = CreateLargeDocument(out var document);
+			colorizer.GetTokenColors(document.LineCount).ToArray();
+			colorizer.Dispose();
+			for (int i = 0; i < 50; i++)
+				Pump();
+			Assert.That(colorizer.GetTokenColors(1), Is.Not.Null);
 		}
 
 		[Test]

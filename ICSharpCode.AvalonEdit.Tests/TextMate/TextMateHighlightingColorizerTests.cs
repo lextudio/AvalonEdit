@@ -71,6 +71,98 @@ namespace ICSharpCode.AvalonEdit.TextMate
 			Assert.That(color, Is.Not.Null.And.Not.Empty);
 		}
 
+		const int EditedDocumentLines = 200;
+
+		// Tokenizes every line of a document of identical one-line classes.
+		static TextMateHighlightingColorizer CreateTokenizedDocument(out TextDocument document, out string keyword)
+		{
+			var text = string.Join("\n", Enumerable.Repeat("class A { }", EditedDocumentLines));
+			var colorizer = CreateCSharpColorizer(text, out var textView);
+			document = (TextDocument)textView.Document;
+			keyword = ColorOf(colorizer, document.LineCount, "class");
+			Assert.That(colorizer.TokenizedLineCount, Is.EqualTo(EditedDocumentLines));
+			return colorizer;
+		}
+
+		// Renders until the last line's "class" is (or is no longer) a keyword token: a stale line
+		// keeps its previous tokens until tokenization reaches it, and inside a comment the word
+		// is not a token of its own.
+		static void WaitForLastLine(TextMateHighlightingColorizer colorizer, TextDocument document, string keyword, bool isKeyword)
+		{
+			for (int i = 0; i < 100; i++) {
+				bool keywordNow = colorizer.GetTokenColors(document.LineCount).Any(t => t.Text == "class" && t.Foreground == keyword);
+				if (keywordNow == isKeyword)
+					return;
+				Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+			}
+			Assert.Fail("The last line never reached the expected colour.");
+		}
+
+		[Test]
+		public void Edit_ThatKeepsTheRuleStack_TokenizesOnlyTheEditedLine()
+		{
+			var colorizer = CreateTokenizedDocument(out var document, out var keyword);
+			document.Insert(document.GetLineByNumber(5).EndOffset, " ");
+
+			Assert.That(ColorOf(colorizer, document.LineCount, "class"), Is.EqualTo(keyword));
+			Assert.That(ColorOf(colorizer, 5, "class"), Is.EqualTo(keyword));
+			Assert.That(colorizer.TokenizedLineCount, Is.EqualTo(EditedDocumentLines + 1));
+		}
+
+		[Test]
+		public void InsertedLines_KeepTheTokensOfTheLinesBelow()
+		{
+			var colorizer = CreateTokenizedDocument(out var document, out var keyword);
+			document.Insert(document.GetLineByNumber(5).Offset, "struct B { }\nstruct C { }\n");
+
+			Assert.That(document.LineCount, Is.EqualTo(EditedDocumentLines + 2));
+			Assert.That(ColorOf(colorizer, 5, "struct"), Is.EqualTo(keyword));
+			Assert.That(ColorOf(colorizer, 6, "struct"), Is.EqualTo(keyword));
+			Assert.That(ColorOf(colorizer, 7, "class"), Is.EqualTo(keyword));
+			Assert.That(ColorOf(colorizer, document.LineCount, "class"), Is.EqualTo(keyword));
+			// The two new lines and the line the insertion started in.
+			Assert.That(colorizer.TokenizedLineCount, Is.EqualTo(EditedDocumentLines + 3));
+		}
+
+		[Test]
+		public void RemovedLines_KeepTheTokensOfTheLinesBelow()
+		{
+			var colorizer = CreateTokenizedDocument(out var document, out var keyword);
+			int start = document.GetLineByNumber(5).Offset;
+			document.Remove(start, document.GetLineByNumber(8).Offset - start);
+
+			Assert.That(document.LineCount, Is.EqualTo(EditedDocumentLines - 3));
+			Assert.That(ColorOf(colorizer, 5, "class"), Is.EqualTo(keyword));
+			Assert.That(ColorOf(colorizer, document.LineCount, "class"), Is.EqualTo(keyword));
+			Assert.That(colorizer.TokenizedLineCount, Is.EqualTo(EditedDocumentLines + 1));
+		}
+
+		[Test]
+		public void Edit_ThatChangesTheRuleStack_ReachesTheLinesBelowAndBack()
+		{
+			var colorizer = CreateTokenizedDocument(out var document, out var keyword);
+			int offset = document.GetLineByNumber(5).Offset;
+
+			document.Insert(offset, "/*");
+			WaitForLastLine(colorizer, document, keyword, isKeyword: false);
+			Assert.That(ColorOf(colorizer, 4, "class"), Is.EqualTo(keyword));
+
+			document.Remove(offset, 2);
+			WaitForLastLine(colorizer, document, keyword, isKeyword: true);
+		}
+
+		[Test]
+		public void SeparateEdits_BeforeTheNextRender_AreBothTokenized()
+		{
+			var colorizer = CreateTokenizedDocument(out var document, out var keyword);
+			document.Insert(document.GetLineByNumber(150).Offset, "/* ");
+			document.Insert(document.GetLineByNumber(5).EndOffset, " ");
+
+			Assert.That(ColorOf(colorizer, 100, "class"), Is.EqualTo(keyword));
+			WaitForLastLine(colorizer, document, keyword, isKeyword: false);
+			Assert.That(ColorOf(colorizer, 149, "class"), Is.EqualTo(keyword));
+		}
+
 		[Test]
 		public void Failure_RaisesFailedAndRemovesTheColorizer()
 		{

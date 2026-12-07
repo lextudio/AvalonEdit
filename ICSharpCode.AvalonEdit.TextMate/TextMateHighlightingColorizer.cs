@@ -33,7 +33,14 @@ namespace ICSharpCode.AvalonEdit.TextMate
 		readonly TextView textView;
 		readonly IGrammar grammar;
 		readonly Theme theme;
-		readonly SortedDictionary<int, LineTokens> lines = new SortedDictionary<int, LineTokens>();
+		// Cached lines by line number. Entries below the first dirty line are trusted; an entry at
+		// or after it is unverified until tokenization reaches it with the same start state.
+		SortedList<int, LineTokens> lines = new SortedList<int, LineTokens>();
+		// Lines which must be tokenized again: the first line of each change, and any cached
+		// line whose start state turned out to differ from the state now reaching it.
+		SortedSet<int> dirtyLines = new SortedSet<int>();
+		int lineCountBeforeChange;
+		int tokenizedLineCount;
 		const int MaximumCachedLines = 2000;
 		const int MaximumLinesTokenizedPerRender = 512;
 		static readonly TimeSpan MaximumTokenizeTimePerRender = TimeSpan.FromMilliseconds(100);
@@ -60,20 +67,69 @@ namespace ICSharpCode.AvalonEdit.TextMate
 			this.textView = textView;
 			this.grammar = grammar;
 			this.theme = theme;
+			document.Changing += DocumentChanging;
 			document.Changed += DocumentChanged;
 		}
 
+		/// <summary>Test hook: the number of lines tokenized by the grammar so far.</summary>
+		[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+		public int TokenizedLineCount => tokenizedLineCount;
+
+		void DocumentChanging(object sender, DocumentChangeEventArgs e)
+		{
+			lineCountBeforeChange = document.LineCount;
+		}
+
+		// Only the changed lines lose their tokens. Later lines keep theirs (renumbered when the
+		// line count changed) and are tokenized again only while the rule stack reaching them
+		// differs from the one they were tokenized with.
 		void DocumentChanged(object sender, DocumentChangeEventArgs e)
 		{
+			if (lines.Count == 0) {
+				dirtyLines.Clear();
+				return;
+			}
 			int firstChangedLine = document.GetLineByOffset(Math.Min(e.Offset, document.TextLength)).LineNumber;
-			foreach (int lineNumber in lines.Keys.Where(lineNumber => lineNumber >= firstChangedLine).ToArray())
-				lines.Remove(lineNumber);
+			if (firstChangedLine > lines.Keys[lines.Count - 1])
+				return;
+			int lastChangedLine = document.GetLineByOffset(Math.Min(e.Offset + e.InsertionLength, document.TextLength)).LineNumber;
+			int delta = document.LineCount - lineCountBeforeChange;
+			int lastChangedLineBefore = lastChangedLine - delta;
+
+			if (delta == 0 && firstChangedLine == lastChangedLineBefore) {
+				lines.Remove(firstChangedLine);
+			} else {
+				var newLines = new SortedList<int, LineTokens>(lines.Count);
+				for (int i = 0; i < lines.Count; i++) {
+					int lineNumber = lines.Keys[i];
+					if (lineNumber < firstChangedLine)
+						newLines.Add(lineNumber, lines.Values[i]);
+					else if (lineNumber > lastChangedLineBefore)
+						newLines.Add(lineNumber + delta, lines.Values[i]);
+				}
+				lines = newLines;
+				var newDirtyLines = new SortedSet<int>();
+				foreach (int lineNumber in dirtyLines) {
+					if (lineNumber < firstChangedLine)
+						newDirtyLines.Add(lineNumber);
+					else if (lineNumber > lastChangedLineBefore)
+						newDirtyLines.Add(lineNumber + delta);
+				}
+				dirtyLines = newDirtyLines;
+			}
+			// With nothing cached after the change there is nothing left to verify.
+			if (lines.Count > 0 && lines.Keys[lines.Count - 1] > firstChangedLine)
+				dirtyLines.Add(firstChangedLine);
+			else
+				dirtyLines.Remove(firstChangedLine);
 		}
 
 		public void Dispose()
 		{
+			document.Changing -= DocumentChanging;
 			document.Changed -= DocumentChanged;
 			lines.Clear();
+			dirtyLines.Clear();
 		}
 
 		protected override void ColorizeLine(DocumentLine line)
@@ -116,8 +172,10 @@ namespace ICSharpCode.AvalonEdit.TextMate
 				return;
 			failed = true;
 			System.Diagnostics.Trace.TraceWarning($"TextMate tokenization failed for '{document.FileName}': {ex}");
+			document.Changing -= DocumentChanging;
 			document.Changed -= DocumentChanged;
 			lines.Clear();
+			dirtyLines.Clear();
 			// ColorizeLine runs inside rendering: change the transformer list afterwards.
 			textView.Dispatcher.BeginInvoke(new Action(() => {
 				textView.LineTransformers.Remove(this);
@@ -129,33 +187,64 @@ namespace ICSharpCode.AvalonEdit.TextMate
 		[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 		public void SimulateFailure() => Fail(new InvalidOperationException("Simulated TextMate failure."));
 
+		int FirstDirtyLine => dirtyLines.Count == 0 ? int.MaxValue : dirtyLines.Min;
+
+		// The index of the last cached line before lineNumber, or -1.
+		int IndexOfLastCachedLineBefore(int lineNumber)
+		{
+			var keys = lines.Keys;
+			int low = 0, high = keys.Count - 1, found = -1;
+			while (low <= high) {
+				int middle = low + (high - low) / 2;
+				if (keys[middle] < lineNumber) {
+					found = middle;
+					low = middle + 1;
+				} else {
+					high = middle - 1;
+				}
+			}
+			return found;
+		}
+
+		// The answer while a line cannot be tokenized in this pass: its previous tokens when it
+		// still has them (its text is unchanged, only its start state is unverified), so that an
+		// edit far above does not blank the visible lines until tokenization catches up.
+		LineTokens Unfinished(int lineNumber)
+		{
+			lastActivityTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+			ScheduleRedraw();
+			return lines.TryGetValue(lineNumber, out var stale) ? stale : LineTokens.Empty;
+		}
+
 		LineTokens GetTokens(int lineNumber)
 		{
-			if (lines.TryGetValue(lineNumber, out var result))
+			int firstDirtyLine = FirstDirtyLine;
+			if (lineNumber < firstDirtyLine && lines.TryGetValue(lineNumber, out var result))
 				return result;
 
+			// Start after the nearest trusted line.
 			IStateStack state = StateStack.NULL;
-			int firstMissingLine = 1;
-			foreach (var cachedLine in lines.Reverse()) {
-				if (cachedLine.Key >= lineNumber)
-					continue;
-				state = cachedLine.Value.NextState;
-				firstMissingLine = cachedLine.Key + 1;
-				break;
+			int current = 1;
+			int index = IndexOfLastCachedLineBefore(Math.Min(lineNumber, firstDirtyLine));
+			if (index >= 0) {
+				state = lines.Values[index].NextState;
+				current = lines.Keys[index] + 1;
 			}
 
 			// Rendering is on the UI thread. Do not synchronously walk an entire large file
 			// merely because a virtualized line is first requested near its end.
-			int lastLineToTokenize = Math.Min(lineNumber, firstMissingLine + MaximumLinesTokenizedPerRender - 1);
+			int tokenized = 0;
 			long now = System.Diagnostics.Stopwatch.GetTimestamp();
 			if (!passBudget.IsRunning || TimeSpan.FromSeconds((now - lastActivityTicks) / (double)System.Diagnostics.Stopwatch.Frequency) > PassGap)
 				passBudget.Restart();
-			for (int current = firstMissingLine; current <= lastLineToTokenize; current++) {
-				if (passBudget.Elapsed > MaximumTokenizeTimePerRender) {
-					lastActivityTicks = System.Diagnostics.Stopwatch.GetTimestamp();
-					ScheduleRedraw();
-					return LineTokens.Empty;
+			for (; current <= lineNumber; current++) {
+				// A trusted line only hands on its state.
+				if (current < FirstDirtyLine && lines.TryGetValue(current, out var known)) {
+					state = known.NextState;
+					continue;
 				}
+				if (tokenized >= MaximumLinesTokenizedPerRender || passBudget.Elapsed > MaximumTokenizeTimePerRender)
+					return Unfinished(lineNumber);
 				var line = document.GetLineByNumber(current);
 				var resultForLine = grammar.TokenizeLine(document.GetText(line), state, TimeSpan.FromMilliseconds(50));
 				// A line cut short by the timeout carries truncated tokens and a mid-line rule
@@ -166,24 +255,28 @@ namespace ICSharpCode.AvalonEdit.TextMate
 					// when the line keeps timing out.
 					if (++consecutiveTimeouts >= MaximumConsecutiveTimeouts)
 						throw new TimeoutException($"TextMate tokenization of line {current} repeatedly exceeded its time limit.");
-					lastActivityTicks = System.Diagnostics.Stopwatch.GetTimestamp();
-					ScheduleRedraw();
-					return LineTokens.Empty;
+					return Unfinished(lineNumber);
 				}
 				consecutiveTimeouts = 0;
+				lines[current] = new LineTokens(resultForLine.Tokens, state, resultForLine.RuleStack);
 				state = resultForLine.RuleStack;
-				lines[current] = new LineTokens(resultForLine.Tokens, state);
+				tokenized++;
+				tokenizedLineCount++;
+				dirtyLines.Remove(current);
+				// The next line stays valid when it was tokenized from this same state: that is
+				// where re-tokenization after an edit stops. Otherwise it is stale, and it may
+				// be on screen with its old colors (TextView redraws only the changed lines).
+				if (lines.TryGetValue(current + 1, out var next) && !Equals(next.StartState, state)) {
+					dirtyLines.Add(current + 1);
+					ScheduleRedraw();
+				}
 			}
 			// Trim the entries farthest from the requested line, never the one just computed.
 			while (lines.Count > MaximumCachedLines) {
-				int first = lines.Keys.First(), last = lines.Keys.Last();
-				lines.Remove(Math.Abs(lineNumber - first) >= Math.Abs(last - lineNumber) ? first : last);
+				int first = lines.Keys[0], last = lines.Keys[lines.Count - 1];
+				lines.RemoveAt(Math.Abs(lineNumber - first) >= Math.Abs(last - lineNumber) ? 0 : lines.Count - 1);
 			}
 			lastActivityTicks = System.Diagnostics.Stopwatch.GetTimestamp();
-			if (lastLineToTokenize != lineNumber) {
-				ScheduleRedraw();
-				return LineTokens.Empty;
-			}
 			return lines[lineNumber];
 		}
 
@@ -287,14 +380,17 @@ namespace ICSharpCode.AvalonEdit.TextMate
 
 		sealed class LineTokens
 		{
-			public static readonly LineTokens Empty = new LineTokens(Array.Empty<IToken>(), StateStack.NULL);
-			public LineTokens(IToken[] tokens, IStateStack nextState)
+			public static readonly LineTokens Empty = new LineTokens(Array.Empty<IToken>(), StateStack.NULL, StateStack.NULL);
+			public LineTokens(IToken[] tokens, IStateStack startState, IStateStack nextState)
 			{
 				Tokens = tokens;
+				StartState = startState;
 				NextState = nextState;
 			}
 
 			public IToken[] Tokens { get; }
+			/// <summary>The rule stack this line was tokenized with.</summary>
+			public IStateStack StartState { get; }
 			public IStateStack NextState { get; }
 		}
 

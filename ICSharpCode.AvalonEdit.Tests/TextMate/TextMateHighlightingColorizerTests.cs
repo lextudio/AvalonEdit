@@ -276,6 +276,34 @@ namespace ICSharpCode.AvalonEdit.TextMate
 		}
 
 		[Test]
+		public void Edit_AboveAGapInTheCache_StillReachesTheCachedLinesBeyondIt()
+		{
+			// The cache holds two islands: the end of the document and its first lines.
+			var colorizer = CreateLargeDocument(out var document);
+			string keyword = ColorOf(colorizer, document.LineCount, "class");
+			Assert.That(ColorOf(colorizer, 3, "class"), Is.EqualTo(keyword));
+			int far = document.LineCount - 500;
+			Assert.That(ColorOf(colorizer, far, "class"), Is.EqualTo(keyword));
+			Assert.That(ColorOf(colorizer, 3, "class"), Is.EqualTo(keyword));
+			int tokenizedBefore = colorizer.TokenizedLineCount;
+
+			// The edited island is re-tokenized up to the gap, where nothing can be compared; the
+			// island beyond it must not be taken for valid on that account.
+			document.Insert(0, "/*");
+			Assert.That(colorizer.GetTokenColors(3).Any(t => t.Text == "class"), Is.False);
+
+			var watch = System.Diagnostics.Stopwatch.StartNew();
+			while (watch.Elapsed < Patience) {
+				var tokens = colorizer.GetTokenColors(far).ToArray();
+				if (tokens.Length > 0 && !tokens.Any(t => t.Text == "class"))
+					break;
+				Pump();
+			}
+			Assert.That(colorizer.GetTokenColors(far).Any(t => t.Text == "class"), Is.False);
+			Assert.That(colorizer.TokenizedLineCount, Is.GreaterThanOrEqualTo(tokenizedBefore + far));
+		}
+
+		[Test]
 		public void Dispose_WhileABackgroundJobRuns_DeliversNothingMore()
 		{
 			var colorizer = CreateLargeDocument(out var document);

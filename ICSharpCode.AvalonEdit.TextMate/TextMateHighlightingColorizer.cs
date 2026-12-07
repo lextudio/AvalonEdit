@@ -494,10 +494,17 @@ namespace ICSharpCode.AvalonEdit.TextMate
 		// only the changed lines).
 		void VerifyNextLine(int lineNumber, IStateStack nextState)
 		{
+			bool wasUntrusted = FirstDirtyLine <= lineNumber;
 			dirtyLines.Remove(lineNumber);
-			if (lines.TryGetValue(lineNumber + 1, out var next) && !Equals(next.StartState, nextState)) {
+			if (lines.TryGetValue(lineNumber + 1, out var next)) {
+				if (!Equals(next.StartState, nextState)) {
+					dirtyLines.Add(lineNumber + 1);
+					ScheduleRedraw();
+				}
+			} else if (wasUntrusted && lines.Count > 0 && lines.Keys[lines.Count - 1] > lineNumber) {
+				// A gap in the cache: there is no entry to compare with, so the lines cached
+				// beyond it stay untrusted until tokenization has crossed the gap.
 				dirtyLines.Add(lineNumber + 1);
-				ScheduleRedraw();
 			}
 		}
 

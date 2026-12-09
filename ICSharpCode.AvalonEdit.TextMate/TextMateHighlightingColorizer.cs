@@ -600,9 +600,11 @@ namespace ICSharpCode.AvalonEdit.TextMate
 			var properties = element.TextRunProperties;
 			if (brush != null)
 				properties.SetForegroundBrush(brush);
-			if ((rule.fontStyle & TextMateFontStyle.Italic) != 0)
+			// NotSet is -1, which has every flag bit set: it means "no font style", not all of them.
+			var fontStyle = rule.fontStyle == TextMateFontStyle.NotSet ? TextMateFontStyle.None : rule.fontStyle;
+			if ((fontStyle & TextMateFontStyle.Italic) != 0)
 				properties.SetTypeface(new Typeface(properties.Typeface.FontFamily, FontStyles.Italic, properties.Typeface.Weight, properties.Typeface.Stretch));
-			if ((rule.fontStyle & TextMateFontStyle.Bold) != 0)
+			if ((fontStyle & TextMateFontStyle.Bold) != 0)
 				properties.SetTypeface(new Typeface(properties.Typeface.FontFamily, properties.Typeface.Style, FontWeights.Bold, properties.Typeface.Stretch));
 		}
 

@@ -83,6 +83,8 @@ namespace ICSharpCode.AvalonEdit.Editing
 			textArea.MouseMove += textArea_MouseMove;
 			textArea.MouseLeftButtonUp += textArea_MouseLeftButtonUp;
 			textArea.QueryCursor += textArea_QueryCursor;
+			textArea.MouseDown += textArea_MouseDownForPrimarySelection;
+			textArea.SelectionChanged += textArea_SelectionChangedForPrimarySelection;
 			textArea.DocumentChanged += textArea_DocumentChanged;
 			textArea.OptionChanged += textArea_OptionChanged;
 
@@ -98,6 +100,8 @@ namespace ICSharpCode.AvalonEdit.Editing
 			textArea.MouseLeftButtonDown -= textArea_MouseLeftButtonDown;
 			textArea.MouseMove -= textArea_MouseMove;
 			textArea.MouseLeftButtonUp -= textArea_MouseLeftButtonUp;
+			textArea.MouseDown -= textArea_MouseDownForPrimarySelection;
+			textArea.SelectionChanged -= textArea_SelectionChangedForPrimarySelection;
 			textArea.QueryCursor -= textArea_QueryCursor;
 			textArea.DocumentChanged -= textArea_DocumentChanged;
 			textArea.OptionChanged -= textArea_OptionChanged;
@@ -778,6 +782,68 @@ namespace ICSharpCode.AvalonEdit.Editing
 			mode = MouseSelectionMode.None;
 			textArea.ReleaseMouseCapture();
 			TraceSelection("left-up-reset", e, null);
+			if (isPrimarySelectionOfferedOnRelease) {
+				isPrimarySelectionOfferedOnRelease = false;
+				QueuePrimarySelectionOffer();
+			}
+		}
+		#endregion
+
+		#region Primary selection (X11 and Wayland)
+		// Selecting text offers it as the primary selection once the selection settles; a middle click pastes the
+		// primary selection where it is clicked, as other X11 and Wayland applications do. Elsewhere
+		// PrimarySelection.IsAvailable is false and none of this runs.
+		bool isPrimarySelectionOfferPending;
+		bool isPrimarySelectionOfferedOnRelease;
+
+		void textArea_SelectionChangedForPrimarySelection(object sender, EventArgs e)
+		{
+			if (PrimarySelection.IsAvailable)
+				QueuePrimarySelectionOffer();
+		}
+
+		void QueuePrimarySelectionOffer()
+		{
+			if (isPrimarySelectionOfferPending)
+				return;
+			isPrimarySelectionOfferPending = true;
+			textArea.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(OfferPrimarySelection));
+		}
+
+		void OfferPrimarySelection()
+		{
+			isPrimarySelectionOfferPending = false;
+			if (textArea.Document == null || textArea.Selection.IsEmpty)
+				return;
+			// Still selecting with the mouse: the button's release offers the final selection.
+			if (Mouse.LeftButton == MouseButtonState.Pressed) {
+				isPrimarySelectionOfferedOnRelease = true;
+				return;
+			}
+			PrimarySelection.SetText(textArea.Selection.GetText());
+		}
+
+		void textArea_MouseDownForPrimarySelection(object sender, MouseButtonEventArgs e)
+		{
+			if (e.ChangedButton != MouseButton.Middle || e.Handled || textArea.Document == null || !PrimarySelection.IsAvailable)
+				return;
+			e.Handled = true;
+			textArea.Focus();
+			int visualColumn;
+			bool isAtEndOfLine;
+			int offset = GetOffsetFromMousePosition(e, out visualColumn, out isAtEndOfLine);
+			if (offset < 0 || !textArea.ReadOnlySectionProvider.CanInsert(offset))
+				return;
+			string text = PrimarySelection.GetText();
+			if (string.IsNullOrEmpty(text))
+				return;
+			// The selection the text came from (possibly in this editor) stays the primary selection, so the text is
+			// inserted at the click, not over the selection.
+			textArea.ClearSelection();
+			textArea.Caret.Position = new TextViewPosition(textArea.Document.GetLocation(offset), visualColumn) { IsAtEndOfLine = isAtEndOfLine };
+			textArea.Caret.DesiredXPos = double.NaN;
+			textArea.ReplaceSelectionWithText(text);
+			textArea.Caret.BringCaretToView();
 		}
 		#endregion
 	}

@@ -19,16 +19,29 @@ namespace ICSharpCode.AvalonEdit.Editing
 	{
 		readonly TextArea textArea;
 		CoreTextEditContext context;
-		bool attachAttempted;
+		static MethodInfo tryGetNativeWindowHandle;
+		static bool nativeWindowHandleLookedUp;
 
 		public MacImeSupport(TextArea textArea)
 		{
 			this.textArea = textArea ?? throw new ArgumentNullException(nameof(textArea));
+			// A text area taken out of the window does not always lose the keyboard focus first.
+			textArea.Unloaded += delegate { Release(); };
+			// A docking layout can move a focused text area to another parent: it is unloaded and loaded again without
+			// a focus change in between.
+			textArea.Loaded += delegate {
+				if (this.textArea.IsKeyboardFocused)
+					OnGotKeyboardFocus();
+			};
 		}
 
+		// The context lives only while the text area has the keyboard focus. The platform adapter registers one
+		// context per native window (the last one attached), statically: a context kept for the life of the text area
+		// kept the text area, its editor and its document alive after the editor was closed, and with two editors in
+		// one window the one created first lost its input method to the one created later.
 		public void OnGotKeyboardFocus()
 		{
-			EnsureAttached();
+			Attach();
 			if (context != null) {
 				context.NotifyFocusEnter();
 				UpdateCompositionWindow();
@@ -37,7 +50,8 @@ namespace ICSharpCode.AvalonEdit.Editing
 
 		public void OnLostKeyboardFocus()
 		{
-			context?.NotifyFocusLeave();
+			// Disposing ends a composition in progress, as leaving the focus does.
+			Release();
 		}
 
 		public void UpdateCompositionWindow()
@@ -68,14 +82,10 @@ namespace ICSharpCode.AvalonEdit.Editing
 				windowRect.Width * dpiScale, windowRect.Height * dpiScale, dpiScale);
 		}
 
-		void EnsureAttached()
+		void Attach()
 		{
-			if (attachAttempted)
+			if (context != null)
 				return;
-			// The native window handle doesn't change for the lifetime of a TextArea, so a single
-			// attach attempt per control is enough - unlike the Windows imm32 path, there's no
-			// per-focus context create/destroy cycle here.
-			attachAttempted = true;
 
 			Window window = Window.GetWindow(textArea);
 			if (window == null)
@@ -109,10 +119,16 @@ namespace ICSharpCode.AvalonEdit.Editing
 		{
 			handle = IntPtr.Zero;
 			try {
-				Type activationType = AppDomain.CurrentDomain.GetAssemblies()
-					.FirstOrDefault(a => a.GetName().Name == "ProGPU.Wpf")
-					?.GetType("System.Windows.Media.ProGPU.WpfPortableWindowActivation");
-				MethodInfo method = activationType?.GetMethod("TryGetNativeWindowHandle", BindingFlags.Public | BindingFlags.Static);
+				// Looked up once: this runs on every focus change now.
+				if (!nativeWindowHandleLookedUp) {
+					Type activationType = AppDomain.CurrentDomain.GetAssemblies()
+						.FirstOrDefault(a => a.GetName().Name == "ProGPU.Wpf")
+						?.GetType("System.Windows.Media.ProGPU.WpfPortableWindowActivation");
+					tryGetNativeWindowHandle = activationType?.GetMethod("TryGetNativeWindowHandle", BindingFlags.Public | BindingFlags.Static);
+					// Before ProGPU.Wpf is loaded there is no window to attach to either; look again then.
+					nativeWindowHandleLookedUp = activationType != null;
+				}
+				MethodInfo method = tryGetNativeWindowHandle;
 				if (method == null)
 					return false;
 
@@ -151,7 +167,9 @@ namespace ICSharpCode.AvalonEdit.Editing
 			textArea.Caret.Offset = newCaretOffset;
 		}
 
-		public void Dispose()
+		public void Dispose() => Release();
+
+		void Release()
 		{
 			if (context != null) {
 				context.SelectionRequested -= OnSelectionRequested;

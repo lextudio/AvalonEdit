@@ -19,6 +19,7 @@
 using System.Linq;
 using System.Text;
 using System.Windows;
+using System.Windows.Media;
 using ICSharpCode.AvalonEdit.Document;
 using ICSharpCode.AvalonEdit.Editing;
 using ICSharpCode.AvalonEdit.Rendering;
@@ -91,6 +92,61 @@ namespace ICSharpCode.AvalonEdit.Folding
 
 			Assert.That(view.GetVisualLine(4), Is.Null);
 			Assert.That(view.GetVisualLine(9), Is.Not.Null);
+		}
+
+		static (TextArea Area, TextDocument Document, FoldingManager Manager) CreateLayoutedArea(int lineCount)
+		{
+			var text = new StringBuilder();
+			for (int i = 1; i <= lineCount; i++)
+				text.Append("line ").Append(i).Append('\n');
+			var textArea = new TextArea { Document = new TextDocument(text.ToString()) };
+			var manager = FoldingManager.Install(textArea);
+			Layout(textArea.TextView);
+			return (textArea, textArea.Document, manager);
+		}
+
+		static object[] Markers(TextArea textArea)
+		{
+			var margin = textArea.LeftMargins.OfType<FoldingMargin>().Single();
+			return Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(margin)).Select(i => (object)VisualTreeHelper.GetChild(margin, i)).ToArray();
+		}
+
+		[Test]
+		public void TypingKeepsTheFoldingMarkers()
+		{
+			var (area, document, manager) = CreateLayoutedArea(10);
+			Fold(manager, document, 1, 10);
+			Fold(manager, document, 3, 8);
+			Layout(area.TextView);
+			var before = Markers(area);
+			Assert.That(before, Has.Length.EqualTo(2));
+
+			document.Insert(document.GetLineByNumber(5).Offset + 2, "x");
+			Layout(area.TextView);
+
+			var after = Markers(area);
+			Assert.That(after, Has.Length.EqualTo(2));
+			Assert.That(after[0], Is.SameAs(before[0]));
+			Assert.That(after[1], Is.SameAs(before[1]));
+		}
+
+		[Test]
+		public void RemovingASection_RemovesOnlyItsMarker()
+		{
+			var (area, document, manager) = CreateLayoutedArea(10);
+			var outer = Fold(manager, document, 1, 10);
+			var inner = Fold(manager, document, 3, 8);
+			Layout(area.TextView);
+			var before = Markers(area);
+
+			manager.RemoveFolding(inner);
+			Layout(area.TextView);
+
+			var after = Markers(area);
+			Assert.That(after, Has.Length.EqualTo(1));
+			Assert.That(after[0], Is.SameAs(before[0]));
+			Assert.That(((FoldingMarginMarker)after[0]).FoldingSection, Is.SameAs(outer));
+			Assert.That(VisualTreeHelper.GetParent((DependencyObject)before[1]), Is.Null);
 		}
 
 		// A folded section is still redrawn when the text inside it changes; no test lays out a folded line, since

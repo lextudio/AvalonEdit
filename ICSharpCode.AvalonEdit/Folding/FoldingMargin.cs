@@ -179,6 +179,11 @@ namespace ICSharpCode.AvalonEdit.Folding
 				m.foldingControlPen = MakeFrozenPen((Brush)e.NewValue);
 			if (e.Property.Name == SelectedFoldingMarkerBrushProperty.Name)
 				m.selectedFoldingControlPen = MakeFrozenPen((Brush)e.NewValue);
+			// Markers are kept across visual line changes, so they have to draw again with the new brush.
+			m.InvalidateVisual();
+			foreach (FoldingMarginMarker marker in m.markers) {
+				marker.InvalidateVisual();
+			}
 		}
 		#endregion
 
@@ -224,8 +229,11 @@ namespace ICSharpCode.AvalonEdit.Folding
 
 		void TextViewVisualLinesChanged(object sender, EventArgs e)
 		{
+			// Keep the marker of a section that is still shown: the visual lines are rebuilt on every edit and scroll,
+			// and a new marker for each section would be laid out and drawn again every time.
+			var previous = new Dictionary<FoldingSection, FoldingMarginMarker>();
 			foreach (FoldingMarginMarker m in markers) {
-				RemoveVisualChild(m);
+				previous[m.FoldingSection] = m;
 			}
 			markers.Clear();
 			InvalidateVisual();
@@ -235,21 +243,38 @@ namespace ICSharpCode.AvalonEdit.Folding
 					if (fs == null)
 						continue;
 					if (fs.StartOffset <= line.LastDocumentLine.Offset + line.LastDocumentLine.Length) {
-						FoldingMarginMarker m = new FoldingMarginMarker {
-							IsExpanded = !fs.IsFolded,
-							VisualLine = line,
-							FoldingSection = fs
-						};
-
+						if (previous.TryGetValue(fs, out FoldingMarginMarker m)) {
+							previous.Remove(fs);
+							m.VisualLine = line;
+							m.IsExpanded = !fs.IsFolded;
+							// The font size may have changed; a marker is a UIElement, so nothing else measures it again.
+							m.InvalidateMeasure();
+						} else {
+							m = new FoldingMarginMarker {
+								IsExpanded = !fs.IsFolded,
+								VisualLine = line,
+								FoldingSection = fs
+							};
+							AddVisualChild(m);
+							m.IsMouseDirectlyOverChanged += delegate { InvalidateVisual(); };
+						}
 						markers.Add(m);
-						AddVisualChild(m);
-
-						m.IsMouseDirectlyOverChanged += delegate { InvalidateVisual(); };
-
 						InvalidateMeasure();
-						continue;
 					}
 				}
+			}
+			foreach (FoldingMarginMarker m in previous.Values) {
+				RemoveVisualChild(m);
+			}
+		}
+
+		/// <inheritdoc/>
+		protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+		{
+			base.OnDpiChanged(oldDpi, newDpi);
+			// Kept markers snap their lines to the pixel size, which a marker of the same size would not draw again.
+			foreach (FoldingMarginMarker marker in markers) {
+				marker.InvalidateVisual();
 			}
 		}
 

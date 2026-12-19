@@ -84,8 +84,11 @@ namespace ICSharpCode.AvalonEdit.Folding
 		{
 			ValidateCollapsedLineSections();
 			base.OnSegmentChanged();
-			// don't redraw if the FoldingSection wasn't added to the FoldingManager's collection yet
-			if (IsConnectedToCollection)
+			// don't redraw if the FoldingSection wasn't added to the FoldingManager's collection yet.
+			// Nor when an open section only grew or shrank with the text typed inside it: redrawing the section then
+			// rebuilt every line of each section around the caret - the namespace, the class, the method, so the
+			// whole view - on each typed character.
+			if (IsConnectedToCollection && (isFolded || !manager.IsFollowingDocumentChange))
 				manager.Redraw(this);
 		}
 

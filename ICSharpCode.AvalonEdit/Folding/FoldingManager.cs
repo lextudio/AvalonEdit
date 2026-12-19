@@ -71,9 +71,20 @@ namespace ICSharpCode.AvalonEdit.Folding
 			return ReceiveWeakEvent(managerType, sender, e);
 		}
 
+		/// <summary>
+		/// True while the sections are moved and resized to follow a change of the document. The text view redraws
+		/// the lines such a change touches by itself, and a section that only follows the text changes no other line.
+		/// </summary>
+		internal bool IsFollowingDocumentChange { get; private set; }
+
 		void OnDocumentChanged(DocumentChangeEventArgs e)
 		{
-			foldings.UpdateOffsets(e);
+			IsFollowingDocumentChange = true;
+			try {
+				foldings.UpdateOffsets(e);
+			} finally {
+				IsFollowingDocumentChange = false;
+			}
 			int newEndOffset = e.Offset + e.InsertionLength;
 			// extend end offset to the end of the line (including delimiter)
 			var endLine = document.GetLineByOffset(newEndOffset);

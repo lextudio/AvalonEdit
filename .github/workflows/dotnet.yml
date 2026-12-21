@@ -1,4 +1,4 @@
-name: Build and publish LibreWPF AvalonEdit
+name: Build and publish OpenAvalon AvalonEdit
 
 # Every push to master publishes both packages at the next build number: the highest
 # v<major>.<minor>.<patch>.<build> tag plus one, and the workflow tags that commit, so a package
@@ -77,8 +77,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 11.0.x
-          dotnet-quality: preview
+          dotnet-version: 11.0.101
       - name: Prepare GitHub Packages restore access
         shell: pwsh
         run: |
@@ -107,7 +106,7 @@ jobs:
           dotnet pack ICSharpCode.AvalonEdit/ICSharpCode.AvalonEdit.csproj -c Release --no-build -o nupkg -p:Version=$version -p:AssemblyVersion=$numeric -p:FileVersion=$numeric
           dotnet pack ICSharpCode.AvalonEdit.TextMate/ICSharpCode.AvalonEdit.TextMate.csproj -c Release --no-build -o nupkg -p:Version=$version -p:AssemblyVersion=$numeric -p:FileVersion=$numeric
           # Both packages are versioned in lockstep at the version the version job resolved.
-          $expected = @("ICSharpCode.AvalonEdit.LibreWPF.$version.nupkg", "ICSharpCode.AvalonEdit.TextMate.LibreWPF.$version.nupkg")
+          $expected = @("ICSharpCode.AvalonEdit.OpenAvalon.$version.nupkg", "ICSharpCode.AvalonEdit.TextMate.OpenAvalon.$version.nupkg")
           $found = @(Get-ChildItem nupkg -Filter '*.nupkg' -File).Name | Sort-Object
           if (($found -join '|') -ne (($expected | Sort-Object) -join '|')) {
             throw "Expected exactly $($expected -join ' and '), found: $($found -join ', ')."
@@ -142,7 +141,7 @@ jobs:
         shell: pwsh
         run: |
           $version = '${{ needs.version.outputs.version }}'
-          $expected = @("ICSharpCode.AvalonEdit.LibreWPF.$version.nupkg", "ICSharpCode.AvalonEdit.TextMate.LibreWPF.$version.nupkg")
+          $expected = @("ICSharpCode.AvalonEdit.OpenAvalon.$version.nupkg", "ICSharpCode.AvalonEdit.TextMate.OpenAvalon.$version.nupkg")
           $found = @(Get-ChildItem nupkg -Filter '*.nupkg' -File).Name | Sort-Object
           if (($found -join '|') -ne (($expected | Sort-Object) -join '|')) {
             throw "Expected exactly $($expected -join ' and '), found: $($found -join ', ')."

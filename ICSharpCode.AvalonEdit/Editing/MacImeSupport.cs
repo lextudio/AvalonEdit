@@ -106,14 +106,9 @@ namespace ICSharpCode.AvalonEdit.Editing
 		/// <summary>
 		/// Resolves the native NSWindow*/HWND/X11 handle backing <paramref name="window"/> via
 		/// System.Windows.Media.ProGPU.WpfPortableWindowActivation.TryGetNativeWindowHandle, called
-		/// through reflection rather than a compile-time reference. The ProGPU.Wpf build currently
-		/// pinned by this repo's local nuget feed predates that method (see doc/technotes -
-		/// ProGPU.Wpf's package id was renamed mid-flight and the local feed under
-		/// librewpf/artifacts/packages/Release/NonShipping hasn't been republished with it yet).
-		/// Reflection means this keeps compiling either way: it's a silent no-op (no IME) against
-		/// today's pinned build, and starts working with zero code changes once that package is
-		/// updated - a hard ProjectReference would either fail to compile today or require
-		/// re-publishing that package as part of an unrelated dependency-rename migration.
+		/// through reflection rather than a compile-time reference, so the editor needs no reference to
+		/// OpenAvalon's platform layer. The type lives in the OpenAvalon.Wpf assembly; without it there is
+		/// no IME attachment.
 		/// </summary>
 		static bool TryGetNativeWindowHandle(Window window, out IntPtr handle)
 		{
@@ -121,12 +116,9 @@ namespace ICSharpCode.AvalonEdit.Editing
 			try {
 				// Looked up once: this runs on every focus change now.
 				if (!nativeWindowHandleLookedUp) {
-					Type activationType = AppDomain.CurrentDomain.GetAssemblies()
-						.FirstOrDefault(a => a.GetName().Name == "ProGPU.Wpf")
-						?.GetType("System.Windows.Media.ProGPU.WpfPortableWindowActivation");
-					tryGetNativeWindowHandle = activationType?.GetMethod("TryGetNativeWindowHandle", BindingFlags.Public | BindingFlags.Static);
-					// Before ProGPU.Wpf is loaded there is no window to attach to either; look again then.
-					nativeWindowHandleLookedUp = activationType != null;
+					tryGetNativeWindowHandle = FindNativeWindowHandleMethod(out bool loaded);
+					// Before OpenAvalon.Wpf is loaded there is no window to attach to either; look again then.
+					nativeWindowHandleLookedUp = loaded;
 				}
 				MethodInfo method = tryGetNativeWindowHandle;
 				if (method == null)
@@ -140,6 +132,18 @@ namespace ICSharpCode.AvalonEdit.Editing
 			} catch (Exception) {
 				return false;
 			}
+		}
+
+		/// <summary>
+		/// OpenAvalon's method, or null; <paramref name="loaded"/> is false while its assembly is not loaded yet.
+		/// </summary>
+		internal static MethodInfo FindNativeWindowHandleMethod(out bool loaded)
+		{
+			Type activationType = AppDomain.CurrentDomain.GetAssemblies()
+				.FirstOrDefault(a => a.GetName().Name == "OpenAvalon.Wpf")
+				?.GetType("System.Windows.Media.ProGPU.WpfPortableWindowActivation");
+			loaded = activationType != null;
+			return activationType?.GetMethod("TryGetNativeWindowHandle", BindingFlags.Public | BindingFlags.Static);
 		}
 
 		void OnSelectionRequested(object sender, CoreTextSelectionRequestedEventArgs e)

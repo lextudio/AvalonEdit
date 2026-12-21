@@ -22,9 +22,9 @@ using System.Reflection;
 namespace ICSharpCode.AvalonEdit.Editing
 {
 	/// <summary>
-	/// The primary selection of X11 and Wayland (selected text, pasted with a middle click), as LibreWPF
+	/// The primary selection of X11 and Wayland (selected text, pasted with a middle click), as OpenAvalon
 	/// offers it through <c>ProGPU.Wpf.Interop.PortablePrimarySelection</c>. Found by reflection, so the
-	/// editor needs no reference to LibreWPF's platform layer; on Windows WPF, macOS and phones it is absent
+	/// editor needs no reference to OpenAvalon's platform layer; on Windows WPF, macOS and phones it is absent
 	/// or unavailable and nothing changes.
 	/// </summary>
 	static class PrimarySelection
@@ -36,7 +36,7 @@ namespace ICSharpCode.AvalonEdit.Editing
 		static PrimarySelection()
 		{
 			try {
-				Type type = Type.GetType("ProGPU.Wpf.Interop.PortablePrimarySelection, ProGPU.Wpf.Interop", false);
+				Type type = Type.GetType("ProGPU.Wpf.Interop.PortablePrimarySelection, OpenAvalon.Abstractions", false);
 				if (type == null)
 					return;
 				MethodInfo available = type.GetProperty("IsAvailable", BindingFlags.Public | BindingFlags.Static)?.GetGetMethod();
@@ -51,6 +51,9 @@ namespace ICSharpCode.AvalonEdit.Editing
 				isAvailable = null;
 			}
 		}
+
+		/// <summary>True when OpenAvalon's interop type was found, whether or not this platform has a primary selection.</summary>
+		internal static bool IsFound => isAvailable != null;
 
 		/// <summary>True when the platform has a primary selection.</summary>
 		public static bool IsAvailable => isAvailable != null && isAvailable();

@@ -24,6 +24,8 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Threading;
@@ -44,6 +46,11 @@ namespace ICSharpCode.AvalonEdit.Editing
 		MouseSelectionMode mode;
 		AnchorSegment startWord;
 		Point possibleDragStartMousePos;
+		// Set while the left button is a finger that may scroll the text (see BeginFingerPress).
+		bool isFingerPress;
+		TextViewPosition caretBeforeFingerPress;
+		Selection selectionBeforeFingerPress;
+		ITextSourceVersion versionBeforeFingerPress;
 		static readonly object selectionTraceLock = new object();
 		static bool selectionTraceInitialized;
 		static readonly string selectionTracePath = "/tmp/opendevelop-avalonedit-selection.log";
@@ -68,7 +75,10 @@ namespace ICSharpCode.AvalonEdit.Editing
 				SelectionMouseHandler handler = textArea.DefaultInputHandler.MouseSelection as SelectionMouseHandler;
 				if (handler != null) {
 					handler.TraceSelection("lost-capture", e, "captured=" + FormatCaptured());
+					bool wasPressed = handler.mode != MouseSelectionMode.None;
 					handler.mode = MouseSelectionMode.None;
+					if (wasPressed)
+						handler.UndoFingerPress();
 				}
 			}
 		}
@@ -475,16 +485,51 @@ namespace ICSharpCode.AvalonEdit.Editing
 		#endregion
 
 		#region LeftButtonDown
+		// Without Windows' own touch input, a finger presses the left button at once, and the press is taken back (the
+		// mouse capture is lost) when the ScrollViewer starts to scroll with it. Until then its moves must not select or
+		// drag text, and a press that became a scroll must leave the caret and the selection as they were.
+		internal void BeginFingerPress()
+		{
+			isFingerPress = true;
+			caretBeforeFingerPress = textArea.Caret.Position;
+			selectionBeforeFingerPress = textArea.Selection;
+			versionBeforeFingerPress = textArea.Document.Version;
+		}
+
+		internal void UndoFingerPress()
+		{
+			if (!isFingerPress)
+				return;
+			isFingerPress = false;
+			if (textArea.Document == null || textArea.Document.Version != versionBeforeFingerPress)
+				return;
+			textArea.Caret.Position = caretBeforeFingerPress;
+			textArea.Selection = selectionBeforeFingerPress;
+		}
+
+		/// <summary>
+		/// Gets whether a finger is down that the scroll viewer follows, with something to scroll.
+		/// </summary>
+		static bool IsPannedByFinger(ScrollViewer scrollViewer)
+		{
+			return scrollViewer != null && scrollViewer.AreAnyTouchesCaptured
+				&& scrollViewer.PanningMode != PanningMode.None
+				&& (scrollViewer.ScrollableWidth > 0 || scrollViewer.ScrollableHeight > 0);
+		}
+
 		void textArea_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
 		{
 			TraceSelection("left-down-enter", e, null);
 			mode = MouseSelectionMode.None;
+			isFingerPress = false;
 			if (textArea.Document == null) {
 				// Avoid entering any selection mode when there's no document attached.
 				TraceSelection("left-down-no-document", e, null);
 				return;
 			}
 			if (!e.Handled && e.ChangedButton == MouseButton.Left) {
+				if (IsPannedByFinger(((IScrollInfo)textArea.TextView).ScrollOwner))
+					BeginFingerPress();
 				ModifierKeys modifiers = Keyboard.Modifiers;
 				bool shift = (modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
 				if (enableTextDragDrop && e.ClickCount == 1 && !shift) {
@@ -686,6 +731,8 @@ namespace ICSharpCode.AvalonEdit.Editing
 					textArea.ReleaseMouseCapture();
 					return;
 				}
+				if (isFingerPress)
+					return;
 				if (textArea.TextView.VisualLinesValid) {
 					// If the visual lines are not valid, don't extend the selection.
 					// Extending the selection forces a VisualLine refresh, and it is sufficient
@@ -701,6 +748,8 @@ namespace ICSharpCode.AvalonEdit.Editing
 					textArea.ReleaseMouseCapture();
 					return;
 				}
+				if (isFingerPress)
+					return;
 				Vector mouseMovement = e.GetPosition(textArea) - possibleDragStartMousePos;
 				if (Math.Abs(mouseMovement.X) > SystemParameters.MinimumHorizontalDragDistance
 					|| Math.Abs(mouseMovement.Y) > SystemParameters.MinimumVerticalDragDistance) {
@@ -777,7 +826,8 @@ namespace ICSharpCode.AvalonEdit.Editing
 				SetCaretOffsetToMousePosition(e);
 				textArea.ClearSelection();
 			} else if (mode == MouseSelectionMode.Normal || mode == MouseSelectionMode.WholeWord || mode == MouseSelectionMode.WholeLine || mode == MouseSelectionMode.Rectangular) {
-				ExtendSelectionToMouse(e);
+				if (!isFingerPress)
+					ExtendSelectionToMouse(e);
 			}
 			mode = MouseSelectionMode.None;
 			textArea.ReleaseMouseCapture();

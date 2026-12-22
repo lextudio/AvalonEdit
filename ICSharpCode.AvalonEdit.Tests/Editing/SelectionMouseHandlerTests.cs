@@ -18,6 +18,7 @@
 
 using System.Linq;
 using System.Reflection;
+using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
 
@@ -99,6 +100,56 @@ namespace ICSharpCode.AvalonEdit.Editing
 			handler.MouseSelectionMode = MouseSelectionMode.None;
 
 			Assert.That(handler.MouseSelectionMode, Is.EqualTo(MouseSelectionMode.None));
+		}
+
+		[Test]
+		public void FingerPressThatBecomesAScrollLeavesCaretAndSelection()
+		{
+			TextArea textArea = new TextArea();
+			textArea.Document = new TextDocument("first line\nsecond line");
+			textArea.Caret.Offset = 5;
+			textArea.Selection = Selection.Create(textArea, 0, 5);
+			SelectionMouseHandler handler = (SelectionMouseHandler)textArea.DefaultInputHandler.MouseSelection;
+
+			handler.BeginFingerPress();
+			textArea.Caret.Offset = 14;
+			textArea.ClearSelection();
+			handler.UndoFingerPress();
+
+			Assert.That(textArea.Caret.Offset, Is.EqualTo(5));
+			Assert.That(textArea.Selection.GetText(), Is.EqualTo("first"));
+		}
+
+		[Test]
+		public void FingerPressIsNotUndoneAfterTheTextChanged()
+		{
+			TextArea textArea = new TextArea();
+			textArea.Document = new TextDocument("first line\nsecond line");
+			textArea.Selection = Selection.Create(textArea, 11, 17);
+			SelectionMouseHandler handler = (SelectionMouseHandler)textArea.DefaultInputHandler.MouseSelection;
+
+			handler.BeginFingerPress();
+			textArea.ClearSelection();
+			textArea.Document.Text = "short";
+			handler.UndoFingerPress();
+
+			Assert.That(textArea.Selection.IsEmpty, Is.True);
+		}
+
+		[Test]
+		public void EditorScrollsWithAFingerUnlessToldOtherwise()
+		{
+			TextEditor editor = new TextEditor();
+			// Applies the default style, as loading the editor in a window does.
+			editor.BeginInit();
+			editor.EndInit();
+			editor.ApplyTemplate();
+			ScrollViewer scrollViewer = (ScrollViewer)editor.Template.FindName("PART_ScrollViewer", editor);
+
+			Assert.That(scrollViewer.PanningMode, Is.EqualTo(PanningMode.Both));
+
+			ScrollViewer.SetPanningMode(editor, PanningMode.None);
+			Assert.That(scrollViewer.PanningMode, Is.EqualTo(PanningMode.None));
 		}
 
 		static bool HasKeyBinding(TextArea textArea, ICommand command, ModifierKeys modifiers, Key key)

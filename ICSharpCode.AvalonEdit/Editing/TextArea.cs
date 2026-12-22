@@ -91,6 +91,19 @@ namespace ICSharpCode.AvalonEdit.Editing
 
 			this.DefaultInputHandler = new TextAreaDefaultInputHandler(this);
 			this.ActiveInputHandler = this.DefaultInputHandler;
+
+			if (OperatingSystem.IsAndroid() || OperatingSystem.IsIOS())
+				textView.SizeChanged += TextViewSizeChanged;
+		}
+
+		// The soft keyboard takes the lower part of the screen: the line that was tapped must not end up under it.
+		void TextViewSizeChanged(object sender, SizeChangedEventArgs e)
+		{
+			if (!IsKeyboardFocused || Document == null || e.NewSize.Height >= e.PreviousSize.Height)
+				return;
+			double caretTop = caret.CalculateCaretRectangle().Top - textView.VerticalOffset;
+			if (caretTop >= 0 && caretTop < e.PreviousSize.Height)
+				Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(caret.BringCaretToView));
 		}
 		#endregion
 

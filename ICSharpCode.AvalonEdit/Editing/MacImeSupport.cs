@@ -18,13 +18,16 @@ namespace ICSharpCode.AvalonEdit.Editing
 	sealed class MacImeSupport : IDisposable
 	{
 		readonly TextArea textArea;
+		readonly CompositionUnderline underline;
 		CoreTextEditContext context;
+		bool composing;
 		static MethodInfo tryGetNativeWindowHandle;
 		static bool nativeWindowHandleLookedUp;
 
 		public MacImeSupport(TextArea textArea)
 		{
 			this.textArea = textArea ?? throw new ArgumentNullException(nameof(textArea));
+			underline = new CompositionUnderline(textArea);
 			// A text area taken out of the window does not always lose the keyboard focus first.
 			textArea.Unloaded += delegate { Release(); };
 			// A docking layout can move a focused text area to another parent: it is unloaded and loaded again without
@@ -94,8 +97,7 @@ namespace ICSharpCode.AvalonEdit.Editing
 				return;
 
 			var newContext = CoreTextServicesManager.GetForCurrentView().CreateEditContext();
-			newContext.SelectionRequested += OnSelectionRequested;
-			newContext.TextUpdating += OnTextUpdating;
+			Connect(newContext);
 			if (!newContext.AttachToWindowHandle(handle)) {
 				newContext.Dispose();
 				return;
@@ -103,6 +105,20 @@ namespace ICSharpCode.AvalonEdit.Editing
 			context = newContext;
 			textArea.Caret.PositionChanged += OnSelectionChanged;
 			textArea.SelectionChanged += OnSelectionChanged;
+		}
+
+		/// <summary>Lets the input method edit through this context.</summary>
+		internal void Connect(CoreTextEditContext newContext)
+		{
+			newContext.SelectionRequested += OnSelectionRequested;
+			newContext.TextUpdating += OnTextUpdating;
+			newContext.CompositionStarted += OnCompositionStarted;
+			newContext.CompositionCompleted += OnCompositionCompleted;
+		}
+
+		/// <summary>The text being composed, which is underlined, or null.</summary>
+		internal ISegment ComposedText {
+			get { return underline.Segment; }
 		}
 
 		// A caret that moves away from a composition ends it. Otherwise the text composed so far stays where it is and
@@ -170,6 +186,17 @@ namespace ICSharpCode.AvalonEdit.Editing
 			end = segment != null ? segment.EndOffset : textArea.Caret.Offset;
 		}
 
+		void OnCompositionStarted(object sender, CoreTextCompositionStartedEventArgs e)
+		{
+			composing = true;
+		}
+
+		void OnCompositionCompleted(object sender, CoreTextCompositionCompletedEventArgs e)
+		{
+			composing = false;
+			underline.Show(0, 0);
+		}
+
 		void OnTextUpdating(object sender, CoreTextTextUpdatingEventArgs e)
 		{
 			int start = Math.Min(e.Range.StartCaretPosition, e.Range.EndCaretPosition);
@@ -181,6 +208,8 @@ namespace ICSharpCode.AvalonEdit.Editing
 				return;
 
 			textArea.Document.Replace(start, end - start, e.NewText);
+			if (composing)
+				underline.Show(start, e.NewText.Length);
 
 			int newCaretOffset = Math.Max(0, Math.Min(e.NewSelection.EndCaretPosition, textArea.Document.TextLength));
 			textArea.Caret.Offset = newCaretOffset;
@@ -195,8 +224,11 @@ namespace ICSharpCode.AvalonEdit.Editing
 				textArea.SelectionChanged -= OnSelectionChanged;
 				context.SelectionRequested -= OnSelectionRequested;
 				context.TextUpdating -= OnTextUpdating;
+				context.CompositionStarted -= OnCompositionStarted;
+				context.CompositionCompleted -= OnCompositionCompleted;
 				context.Dispose();
 				context = null;
+				OnCompositionCompleted(null, null);
 			}
 		}
 	}

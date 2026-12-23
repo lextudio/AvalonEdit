@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
@@ -136,11 +137,20 @@ namespace WindowsCheck
 			});
 		}
 
-		[DevFlowAction("check.type", Description = "Send text through the Windows input queue")]
-		public static string Type(string text)
+		[DevFlowAction("check.key", Description = "Press and release the key of a letter through the Windows input queue")]
+		public static string Key(string letter)
 		{
-			return Sent(WindowsNativeInput.TrySendUnicodeText(text));
+			// The agent's own SendInput calls fail on 64-bit Windows: their INPUT structure is too small.
+			byte virtualKey = (byte)char.ToUpperInvariant(letter[0]);
+			keybd_event(virtualKey, 0, 0, UIntPtr.Zero);
+			keybd_event(virtualKey, 0, KeyUp, UIntPtr.Zero);
+			return Sent(true);
 		}
+
+		const uint KeyUp = 2;
+
+		[DllImport("user32.dll")]
+		static extern void keybd_event(byte virtualKey, byte scanCode, uint flags, UIntPtr extraInfo);
 
 		[DevFlowAction("check.press", Description = "Press the left button at a screen position and hold it")]
 		public static string Press(double x, double y)
@@ -223,8 +233,8 @@ namespace WindowsCheck
 		public static string MarkerPoint(int index)
 		{
 			return OnUIThread(() => {
-				var marker = (FrameworkElement)Markers()[index];
-				Point screen = marker.PointToScreen(new Point(marker.ActualWidth / 2, marker.ActualHeight / 2));
+				UIElement marker = Markers()[index];
+				Point screen = marker.PointToScreen(new Point(marker.RenderSize.Width / 2, marker.RenderSize.Height / 2));
 				return JsonSerializer.Serialize(new { x = screen.X, y = screen.Y });
 			});
 		}

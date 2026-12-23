@@ -34,11 +34,6 @@ def pointer(kind, point):
     time.sleep(0.15)
 
 
-def send_text(text):
-    if not act("type", text)["sent"]:
-        raise RuntimeError("Windows refused the keyboard input")
-
-
 def click(point):
     pointer("press", point)
     pointer("release", point)
@@ -69,7 +64,7 @@ def reset():
 
 def typing():
     before = reset()
-    send_text("x")
+    act("key", "x")
     after = wait(lambda s: s["textLength"] == before["textLength"] + 1, "the character is typed")
     built, visible = after["builtLines"], after["visibleLines"]
     if "folding-redraw" in PATCHES:
@@ -101,7 +96,7 @@ def folding():
     click(act("marker-point", index))
     folded = wait(lambda s: s["foldedSections"] == 1, "the section is folded")
     length = folded["textLength"]
-    send_text("y")
+    act("key", "y")
     typed = wait(lambda s: s["textLength"] == length + 1, "a character is typed beside the folded section")
     click(act("marker-point", index))
     opened = wait(lambda s: s["foldedSections"] == 0, "the section is open again")

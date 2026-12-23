@@ -44,6 +44,7 @@ namespace ICSharpCode.AvalonEdit.Editing
 	{
 		internal readonly ImeSupport ime;
 		CompositionUnderline hostComposition;
+		CompositionUndo hostCompositionUndo;
 
 		/// <summary>The text that the host of a phone or a browser page composes in front of the caret, or null.</summary>
 		internal ISegment HostComposedText {
@@ -57,10 +58,16 @@ namespace ICSharpCode.AvalonEdit.Editing
 				if (length <= 0)
 					return;
 				hostComposition = new CompositionUnderline(this);
+				hostCompositionUndo = new CompositionUndo(this);
 			}
 			// The editor may have refused or changed what was typed.
 			length = Math.Min(length, Caret.Offset);
 			hostComposition.Show(Caret.Offset - length, length);
+			// The host has typed the change before it calls this.
+			if (length > 0)
+				hostCompositionUndo.Update(Caret.Offset - length, length);
+			else
+				hostCompositionUndo.End();
 		}
 
 		#region Constructor
@@ -362,7 +369,7 @@ namespace ICSharpCode.AvalonEdit.Editing
 			caret.OnDocumentUpdateFinished();
 		}
 
-		sealed class RestoreCaretAndSelectionUndoAction : IUndoableOperation
+		internal sealed class RestoreCaretAndSelectionUndoAction : IUndoableOperation
 		{
 			// keep textarea in weak reference because the IUndoableOperation is stored with the document
 			WeakReference textAreaReference;

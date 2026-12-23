@@ -404,6 +404,56 @@ namespace ICSharpCode.AvalonEdit.Document
 			}
 		}
 
+		#region Joining entries afterwards
+		// For CompositionUndo: an undo group cannot stay open from one event of an input method to the next.
+
+		/// <summary>Whether the entries may be joined or dropped now: no group is open and nothing is undone or redone.</summary>
+		internal bool CanEditEntries {
+			get { return state == StateListen && undoGroupDepth == 0; }
+		}
+
+		internal int EntryCount {
+			get { return undostack.Count; }
+		}
+
+		/// <summary>An entry; 0 is the one that Undo takes next.</summary>
+		internal IUndoableOperation GetEntry(int index)
+		{
+			return undostack[undostack.Count - 1 - index];
+		}
+
+		/// <summary>
+		/// Makes one entry of the last ones. Does nothing and returns false if the original state lies between them, which
+		/// Undo could not reach any more.
+		/// </summary>
+		internal bool TryJoinEntries(int count)
+		{
+			Debug.Assert(CanEditEntries && count > 0 && count <= undostack.Count);
+			if (elementsOnUndoUntilOriginalFile > 0 && elementsOnUndoUntilOriginalFile < count)
+				return false;
+			if (count > 1) {
+				undostack.PushBack(new UndoOperationGroup(undostack, count));
+				if (elementsOnUndoUntilOriginalFile > 0)
+					elementsOnUndoUntilOriginalFile -= count - 1;
+			}
+			return true;
+		}
+
+		/// <summary>Forgets the last entry, whose changes have no effect together.</summary>
+		internal void DropEntry()
+		{
+			Debug.Assert(CanEditEntries);
+			undostack.PopBack();
+			lastGroupDescriptor = null;
+			allowContinue = false;
+			if (elementsOnUndoUntilOriginalFile > 0)
+				elementsOnUndoUntilOriginalFile--;
+			RecalcIsOriginalFile();
+			if (undostack.Count == 0)
+				NotifyPropertyChanged("CanUndo");
+		}
+		#endregion
+
 		/// <summary>
 		/// Call this method, if you want to clear the redo stack
 		/// </summary>

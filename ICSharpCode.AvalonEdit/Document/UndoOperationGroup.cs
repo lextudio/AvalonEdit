@@ -17,6 +17,7 @@
 // DEALINGS IN THE SOFTWARE.
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 
 using ICSharpCode.AvalonEdit.Utils;
@@ -30,6 +31,11 @@ namespace ICSharpCode.AvalonEdit.Document
 	sealed class UndoOperationGroup : IUndoableOperationWithContext
 	{
 		IUndoableOperation[] undolist;
+
+		/// <summary>The operations of the group, the last one first.</summary>
+		internal IReadOnlyList<IUndoableOperation> Operations {
+			get { return undolist; }
+		}
 
 		public UndoOperationGroup(Deque<IUndoableOperation> stack, int numops)
 		{

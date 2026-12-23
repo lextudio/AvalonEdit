@@ -28,6 +28,14 @@ namespace ICSharpCode.AvalonEdit.Document
 		TextDocument document;
 		DocumentChangeEventArgs change;
 
+		internal TextDocument Document {
+			get { return document; }
+		}
+
+		internal DocumentChangeEventArgs Change {
+			get { return change; }
+		}
+
 		public DocumentChangeOperation(TextDocument document, DocumentChangeEventArgs change)
 		{
 			this.document = document;

@@ -19,6 +19,7 @@ namespace ICSharpCode.AvalonEdit.Editing
 	{
 		readonly TextArea textArea;
 		readonly CompositionUnderline underline;
+		readonly CompositionUndo undo;
 		CoreTextEditContext context;
 		bool composing;
 		static MethodInfo tryGetNativeWindowHandle;
@@ -28,6 +29,7 @@ namespace ICSharpCode.AvalonEdit.Editing
 		{
 			this.textArea = textArea ?? throw new ArgumentNullException(nameof(textArea));
 			underline = new CompositionUnderline(textArea);
+			undo = new CompositionUndo(textArea);
 			// A text area taken out of the window does not always lose the keyboard focus first.
 			textArea.Unloaded += delegate { Release(); };
 			// A docking layout can move a focused text area to another parent: it is unloaded and loaded again without
@@ -195,6 +197,7 @@ namespace ICSharpCode.AvalonEdit.Editing
 		{
 			composing = false;
 			underline.Show(0, 0);
+			undo.End();
 		}
 
 		void OnTextUpdating(object sender, CoreTextTextUpdatingEventArgs e)
@@ -208,8 +211,10 @@ namespace ICSharpCode.AvalonEdit.Editing
 				return;
 
 			textArea.Document.Replace(start, end - start, e.NewText);
-			if (composing)
+			if (composing) {
 				underline.Show(start, e.NewText.Length);
+				undo.Update(start, e.NewText.Length);
+			}
 
 			int newCaretOffset = Math.Max(0, Math.Min(e.NewSelection.EndCaretPosition, textArea.Document.TextLength));
 			textArea.Caret.Offset = newCaretOffset;

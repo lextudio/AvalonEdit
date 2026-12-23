@@ -103,6 +103,20 @@ namespace ICSharpCode.AvalonEdit.Editing
 			Assert.That(Composed, Is.EqualTo((7, 2)));
 		}
 
+		[Test]
+		public void AHostUnderlinesTheTextBeforeTheCaret()
+		{
+			var target = (ICoreTextCompositionTarget)textArea;
+			textArea.PerformTextInput("ni");
+			target.SetComposition(2);
+			Assert.That((textArea.HostComposedText.Offset, textArea.HostComposedText.Length), Is.EqualTo((1, 2)));
+			target.SetComposition(9);
+			Assert.That((textArea.HostComposedText.Offset, textArea.HostComposedText.Length), Is.EqualTo((0, 3)));
+			target.SetComposition(0);
+			Assert.That(textArea.HostComposedText, Is.Null);
+			Assert.That(textArea.TextView.BackgroundRenderers, Has.None.InstanceOf<CompositionUnderline>());
+		}
+
 		DrawingGroup Draw(CompositionUnderline underline)
 		{
 			textArea.TextView.Measure(new Size(400, 200));

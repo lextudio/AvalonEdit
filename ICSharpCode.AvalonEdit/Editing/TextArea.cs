@@ -40,9 +40,28 @@ namespace ICSharpCode.AvalonEdit.Editing
 	/// <summary>
 	/// Control that wraps a TextView and adds support for user input and the caret.
 	/// </summary>
-	public class TextArea : Control, IScrollInfo, IWeakEventListener, ITextEditorComponent, IServiceProvider
+	public class TextArea : Control, IScrollInfo, IWeakEventListener, ITextEditorComponent, IServiceProvider, LeXtudio.UI.Text.Core.ICoreTextCompositionTarget
 	{
 		internal readonly ImeSupport ime;
+		CompositionUnderline hostComposition;
+
+		/// <summary>The text that the host of a phone or a browser page composes in front of the caret, or null.</summary>
+		internal ISegment HostComposedText {
+			get { return hostComposition?.Segment; }
+		}
+
+		// On the desktop the input method edits through ImeSupport. The host of a phone or a page types the text instead.
+		void LeXtudio.UI.Text.Core.ICoreTextCompositionTarget.SetComposition(int length)
+		{
+			if (hostComposition == null) {
+				if (length <= 0)
+					return;
+				hostComposition = new CompositionUnderline(this);
+			}
+			// The editor may have refused or changed what was typed.
+			length = Math.Min(length, Caret.Offset);
+			hostComposition.Show(Caret.Offset - length, length);
+		}
 
 		#region Constructor
 		static TextArea()

@@ -38,7 +38,7 @@
   <ItemGroup Condition="'$(UseNuGetPackages)' == 'true'">
     <!-- Cross-platform IME (macOS NSTextInputClient / Linux IBus) support, consumed by
          Editing/ImeSupport.cs. On real Windows the existing imm32 P/Invoke path is unchanged. -->
-    <PackageReference Include="LeXtudio.UI.Text.Core" Version="1.4.0" />
+    <PackageReference Include="LeXtudio.UI.Text.Core" Version="1.4.2" />
   </ItemGroup>
   <ItemGroup Condition="'$(UseNuGetPackages)' != 'true'">
     <ProjectReference Include="..\..\..\..\..\TextCore.Uno\src\LeXtudio.UI.Text.Core\LeXtudio.UI.Text.Core.csproj" />

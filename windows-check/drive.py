@@ -2,18 +2,22 @@
 
 usage: drive.py <application> <patches applied, separated by commas, or "none">
 """
-import json, os, subprocess, sys, time, urllib.request
+import json, os, subprocess, sys, time, urllib.error, urllib.request, uuid
 
 APP, PATCHES = sys.argv[1], set(sys.argv[2].split(",")) - {"none"}
 PORT = "9225"
+LEASE = uuid.uuid4().hex  # the agent accepts changes only from the client that holds its lease
 failures, rows = [], []
 
 
 def post(path, body):
     request = urllib.request.Request("http://localhost:%s/api/v1/%s" % (PORT, path), json.dumps(body).encode(),
-                                     {"Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return json.load(response)
+                                     {"Content-Type": "application/json", "X-DevFlow-Lease": LEASE})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        raise RuntimeError("%s: %s %s" % (path, error.code, error.read().decode(errors="replace")))
 
 
 def act(name, *args):
@@ -161,6 +165,10 @@ try:
             time.sleep(0.5)
     else:
         sys.exit("no DevFlow agent on port " + PORT)
+    lease = post("agent/lease", {"action": "claim", "leaseId": LEASE, "holderKind": "integration-test",
+                                 "label": "Windows check", "force": True})
+    if not lease.get("allowed"):
+        sys.exit("the DevFlow lease was not granted: %s" % lease)
     for check in (typing, scrolling, folding, selection_normal, selection_release_handled_by_parent, selection_dialog):
         try:
             check()

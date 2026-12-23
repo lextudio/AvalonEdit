@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000..4faa019
 --- /dev/null
 +++ b/ICSharpCode.AvalonEdit.Tests/Folding/FoldingMarginTests.cs
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,101 @@
 +// Copyright (c) 2014 AlphaSierraPapa for the SharpDevelop Team
 +//
 +// Permission is hereby granted, free of charge, to any person obtaining a copy of this
@@ -36,6 +36,7 @@ index 0000000..4faa019
 +namespace ICSharpCode.AvalonEdit.Folding
 +{
 +	[TestFixture]
++	[Apartment(System.Threading.ApartmentState.STA)]
 +	public class FoldingMarginTests
 +	{
 +		static readonly Size layoutSize = new Size(400, 400);

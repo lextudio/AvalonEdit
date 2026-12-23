@@ -16,6 +16,9 @@
 // OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 // DEALINGS IN THE SOFTWARE.
 
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Media;
 
@@ -126,6 +129,54 @@ namespace ICSharpCode.AvalonEdit.Editing
 			using (DrawingContext drawingContext = visual.RenderOpen())
 				underline.Draw(textArea.TextView, drawingContext);
 			return visual.Drawing;
+		}
+
+		void UpdateView()
+		{
+			textArea.TextView.Measure(new Size(400, 200));
+			textArea.TextView.Arrange(new Rect(0, 0, 400, 200));
+		}
+
+		// The lines that the text view shows now, itself or in one of its layers.
+		List<Rect> ShownLines()
+		{
+			var lines = new List<Rect>();
+			void Add(DrawingGroup group)
+			{
+				foreach (Drawing drawing in group.Children) {
+					if (drawing is DrawingGroup child)
+						Add(child);
+					else if (drawing is GeometryDrawing geometry && geometry.Pen == null && Math.Abs(geometry.Bounds.Height - 1) < 0.01)
+						lines.Add(geometry.Bounds);
+				}
+			}
+			var visuals = new List<Visual> { textArea.TextView };
+			visuals.AddRange(textArea.TextView.Layers.Cast<Visual>());
+			foreach (Visual visual in visuals) {
+				if (VisualTreeHelper.GetDrawing(visual) is { } drawing)
+					Add(drawing);
+			}
+			return lines;
+		}
+
+		[Test]
+		public void ATextViewThatIsAlreadyShownDrawsTheLine()
+		{
+			var target = (ICoreTextCompositionTarget)textArea;
+			UpdateView();
+			textArea.PerformTextInput("ni");
+			target.SetComposition(2);
+			UpdateView();
+			Assert.That(ShownLines(), Has.Count.EqualTo(1));
+			double width = ShownLines()[0].Width;
+			textArea.PerformTextInput("hao");
+			target.SetComposition(5);
+			UpdateView();
+			Assert.That(ShownLines(), Has.Count.EqualTo(1));
+			Assert.That(ShownLines()[0].Width, Is.GreaterThan(width));
+			target.SetComposition(0);
+			UpdateView();
+			Assert.That(ShownLines(), Is.Empty);
 		}
 
 		// The new document ends before the composed text, or has other text at its place.

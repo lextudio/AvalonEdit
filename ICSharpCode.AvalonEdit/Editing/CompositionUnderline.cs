@@ -46,8 +46,9 @@ namespace ICSharpCode.AvalonEdit.Editing
 			get { return segment; }
 		}
 
+		// The text view redraws this layer whenever it is invalidated, the text layer only when it scrolls.
 		public KnownLayer Layer {
-			get { return KnownLayer.Text; }
+			get { return KnownLayer.Background; }
 		}
 
 		/// <summary>Underlines this text instead of the text before; a length of 0 underlines nothing.</summary>

@@ -1,0 +1,145 @@
+diff --git a/ICSharpCode.AvalonEdit.Tests/Folding/FoldingRedrawTests.cs b/ICSharpCode.AvalonEdit.Tests/Folding/FoldingRedrawTests.cs
+new file mode 100644
+index 0000000..79d234d
+--- /dev/null
++++ b/ICSharpCode.AvalonEdit.Tests/Folding/FoldingRedrawTests.cs
+@@ -0,0 +1,96 @@
++// Copyright (c) 2014 AlphaSierraPapa for the SharpDevelop Team
++//
++// Permission is hereby granted, free of charge, to any person obtaining a copy of this
++// software and associated documentation files (the "Software"), to deal in the Software
++// without restriction, including without limitation the rights to use, copy, modify, merge,
++// publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
++// to whom the Software is furnished to do so, subject to the following conditions:
++//
++// The above copyright notice and this permission notice shall be included in all copies or
++// substantial portions of the Software.
++//
++// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
++// INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
++// PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
++// FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
++// OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++// DEALINGS IN THE SOFTWARE.
++
++using System.Linq;
++using System.Text;
++using System.Windows;
++
++using ICSharpCode.AvalonEdit.Document;
++using ICSharpCode.AvalonEdit.Editing;
++using ICSharpCode.AvalonEdit.Rendering;
++
++using NUnit.Framework;
++
++namespace ICSharpCode.AvalonEdit.Folding
++{
++	[TestFixture]
++	public class FoldingRedrawTests
++	{
++		static readonly Size layoutSize = new Size(400, 400);
++
++		static TextArea CreateTextArea(int lineCount, out FoldingManager manager)
++		{
++			var text = new StringBuilder();
++			for (int i = 1; i <= lineCount; i++)
++				text.Append("line ").Append(i).Append('\n');
++			var textArea = new TextArea { Document = new TextDocument(text.ToString()) };
++			manager = FoldingManager.Install(textArea);
++			Layout(textArea.TextView);
++			return textArea;
++		}
++
++		static void Layout(TextView textView)
++		{
++			textView.Measure(layoutSize);
++			textView.Arrange(new Rect(layoutSize));
++		}
++
++		static FoldingSection Fold(FoldingManager manager, TextDocument document, int firstLine, int lastLine)
++		{
++			return manager.CreateFolding(document.GetLineByNumber(firstLine).Offset, document.GetLineByNumber(lastLine).EndOffset);
++		}
++
++		[Test]
++		public void TypingInOpenSectionRebuildsOnlyTheChangedLine()
++		{
++			FoldingManager manager;
++			TextArea textArea = CreateTextArea(10, out manager);
++			TextDocument document = textArea.Document;
++			TextView textView = textArea.TextView;
++			FoldingSection outer = Fold(manager, document, 1, 10);
++			FoldingSection inner = Fold(manager, document, 3, 8);
++			Layout(textView);
++			VisualLine[] before = Enumerable.Range(1, 10).Select(number => textView.GetVisualLine(number)).ToArray();
++			Assert.That(before, Has.None.Null);
++			int outerLength = outer.Length, innerLength = inner.Length;
++
++			document.Insert(document.GetLineByNumber(5).Offset + 2, "x");
++
++			Assert.That(outer.Length, Is.EqualTo(outerLength + 1));
++			Assert.That(inner.Length, Is.EqualTo(innerLength + 1));
++			Assert.That(textView.GetVisualLine(5), Is.Null);
++			foreach (int number in Enumerable.Range(1, 10).Where(number => number != 5))
++				Assert.That(textView.GetVisualLine(number), Is.SameAs(before[number - 1]), "line " + number);
++		}
++
++		[Test]
++		public void ResizingSectionRebuildsItsLines()
++		{
++			FoldingManager manager;
++			TextArea textArea = CreateTextArea(10, out manager);
++			FoldingSection section = Fold(manager, textArea.Document, 3, 8);
++			Layout(textArea.TextView);
++			Assert.That(textArea.TextView.GetVisualLine(4), Is.Not.Null);
++
++			section.Length -= 1;
++
++			Assert.That(textArea.TextView.GetVisualLine(4), Is.Null);
++			Assert.That(textArea.TextView.GetVisualLine(9), Is.Not.Null);
++		}
++	}
++}
+diff --git a/ICSharpCode.AvalonEdit/Folding/FoldingManager.cs b/ICSharpCode.AvalonEdit/Folding/FoldingManager.cs
+index 27ae5bd..c0d3d52 100644
+--- a/ICSharpCode.AvalonEdit/Folding/FoldingManager.cs
++++ b/ICSharpCode.AvalonEdit/Folding/FoldingManager.cs
+@@ -71,9 +71,20 @@ bool IWeakEventListener.ReceiveWeakEvent(Type managerType, object sender, EventA
+ 			return ReceiveWeakEvent(managerType, sender, e);
+ 		}
+ 
++		/// <summary>
++		/// True while the sections are moved and resized to follow a change of the document. The text view redraws
++		/// the lines such a change touches by itself, and a section that only follows the text changes no other line.
++		/// </summary>
++		internal bool IsFollowingDocumentChange { get; private set; }
++
+ 		void OnDocumentChanged(DocumentChangeEventArgs e)
+ 		{
+-			foldings.UpdateOffsets(e);
++			IsFollowingDocumentChange = true;
++			try {
++				foldings.UpdateOffsets(e);
++			} finally {
++				IsFollowingDocumentChange = false;
++			}
+ 			int newEndOffset = e.Offset + e.InsertionLength;
+ 			// extend end offset to the end of the line (including delimiter)
+ 			var endLine = document.GetLineByOffset(newEndOffset);
+diff --git a/ICSharpCode.AvalonEdit/Folding/FoldingSection.cs b/ICSharpCode.AvalonEdit/Folding/FoldingSection.cs
+index 3dc6d97..5d7c2d4 100644
+--- a/ICSharpCode.AvalonEdit/Folding/FoldingSection.cs
++++ b/ICSharpCode.AvalonEdit/Folding/FoldingSection.cs
+@@ -84,8 +84,10 @@ protected override void OnSegmentChanged()
+ 		{
+ 			ValidateCollapsedLineSections();
+ 			base.OnSegmentChanged();
+-			// don't redraw if the FoldingSection wasn't added to the FoldingManager's collection yet
+-			if (IsConnectedToCollection)
++			// don't redraw if the FoldingSection wasn't added to the FoldingManager's collection yet.
++			// Also don't redraw an open section that only follows a document change: the text view already redraws the
++			// changed lines, and redrawing the section would rebuild every line of all sections around the caret.
++			if (IsConnectedToCollection && (isFolded || !manager.IsFollowingDocumentChange))
+ 				manager.Redraw(this);
+ 		}
+ 

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>WindowsCheck</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\ICSharpCode.AvalonEdit\ICSharpCode.AvalonEdit.csproj" />
+    <PackageReference Include="LeXtudio.DevFlow.Agent.Core" Version="0.3.1" />
+    <PackageReference Include="LeXtudio.DevFlow.Agent.Wpf" Version="0.3.1" />
+  </ItemGroup>
+</Project>

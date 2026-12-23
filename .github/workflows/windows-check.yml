@@ -1,0 +1,55 @@
+name: Windows check of the upstream patches
+
+# Tests patches meant for icsharpcode/AvalonEdit on real Windows WPF. It publishes nothing.
+on:
+  push:
+    branches: ['windows-check/**']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ matrix.patches }}
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        patches:
+          - none
+          - folding-redraw
+          - folding-markers
+          - selection-button
+          - folding-redraw,folding-markers,selection-button
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Apply the patches
+        shell: bash
+        run: |
+          for name in $(echo '${{ matrix.patches }}' | tr ',' ' '); do
+            [ "$name" = none ] || git apply --cached --verbose "windows-check/patches/$name.patch"
+          done
+          git checkout-index --all --force
+          git diff --cached --stat
+      - name: Build the application
+        run: dotnet build windows-check/App/WindowsCheck.csproj -c Release
+      - name: Drive it with DevFlow
+        run: python windows-check/drive.py windows-check/App/bin/Release/net10.0-windows/WindowsCheck.exe "${{ matrix.patches }}"
+      - name: Unit tests on net10.0-windows
+        if: ${{ !cancelled() }}
+        run: dotnet test ICSharpCode.AvalonEdit.Tests/ICSharpCode.AvalonEdit.Tests.csproj -c Release -f net10.0-windows
+      - name: Unit tests on net8.0-windows
+        if: ${{ !cancelled() }}
+        run: dotnet test ICSharpCode.AvalonEdit.Tests/ICSharpCode.AvalonEdit.Tests.csproj -c Release -f net8.0-windows
+      - name: Unit tests on net462
+        if: ${{ !cancelled() }}
+        run: dotnet test ICSharpCode.AvalonEdit.Tests/ICSharpCode.AvalonEdit.Tests.csproj -c Release -f net462
+      - name: Style check
+        if: ${{ !cancelled() }}
+        run: python BuildTools/tidy.py

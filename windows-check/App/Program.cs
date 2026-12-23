@@ -53,20 +53,27 @@ namespace WindowsCheck
 		public override VisualLineElement ConstructElement(int offset) => null;
 	}
 
+	/// <summary>
+	/// The actions are static because the agent for Microsoft WPF finds only static ones, and they send mouse input
+	/// themselves because its press, drag-move and release endpoints exist only in the agent for OpenAvalon.
+	/// </summary>
+	[DevFlowUIThread]
 	public sealed class CheckWindow : Window
 	{
 		const int CaretLine = 6;
 
-		readonly TextEditor editor = new TextEditor { FontFamily = new FontFamily("Consolas"), FontSize = 14 };
-		readonly LineBuildCounter builtLines = new LineBuildCounter();
-		FoldingManager foldings;
-		HashSet<object> markersBefore = new HashSet<object>();
-		bool swallowNextButtonUp;
-		int swallowedButtonUps;
-		Window dialog;
+		static CheckWindow window;
+		static readonly TextEditor editor = new TextEditor { FontFamily = new FontFamily("Consolas"), FontSize = 14 };
+		static readonly LineBuildCounter builtLines = new LineBuildCounter();
+		static FoldingManager foldings;
+		static HashSet<object> markersBefore = new HashSet<object>();
+		static bool swallowNextButtonUp;
+		static int swallowedButtonUps;
+		static Window dialog;
 
 		public CheckWindow()
 		{
+			window = this;
 			Title = "AvalonEdit Windows check";
 			Left = 40;
 			Top = 40;
@@ -85,7 +92,7 @@ namespace WindowsCheck
 		}
 
 		[DevFlowAction("check.reset", Description = "New document with nested open sections, caret inside the innermost one")]
-		public string Reset()
+		public static string Reset()
 		{
 			if (foldings != null)
 				FoldingManager.Uninstall(foldings);
@@ -109,49 +116,69 @@ namespace WindowsCheck
 			editor.CaretOffset = editor.Document.GetLineByNumber(CaretLine).EndOffset;
 			swallowNextButtonUp = false;
 			swallowedButtonUps = 0;
-			WindowsNativeInput.TryBringToForeground(new WindowInteropHelper(this).Handle);
-			Activate();
+			WindowsNativeInput.TryBringToForeground(new WindowInteropHelper(window).Handle);
+			window.Activate();
 			editor.TextArea.Focus();
-			UpdateLayout();
+			window.UpdateLayout();
 			return State();
 		}
 
 		[DevFlowAction("check.mark", Description = "Start counting built lines and new folding markers from here")]
-		public string Mark()
+		public static string Mark()
 		{
-			UpdateLayout();
+			window.UpdateLayout();
 			builtLines.Count = 0;
 			markersBefore = new HashSet<object>(Markers());
 			return State();
 		}
 
 		[DevFlowAction("check.type", Description = "Send text through the Windows input queue")]
-		public string Type(string text)
+		public static string Type(string text)
 		{
-			return JsonSerializer.Serialize(new { sent = WindowsNativeInput.TrySendUnicodeText(text) });
+			return Sent(WindowsNativeInput.TrySendUnicodeText(text));
 		}
 
+		[DevFlowAction("check.press", Description = "Press the left button at a screen position and hold it")]
+		public static string Press(double x, double y)
+		{
+			return Sent(WindowsNativeInput.TryMousePress((int)Math.Round(x), (int)Math.Round(y), true));
+		}
+
+		[DevFlowAction("check.move", Description = "Move the mouse to a screen position; a held button stays down")]
+		public static string Move(double x, double y)
+		{
+			return Sent(WindowsNativeInput.TryMouseDragMove((int)Math.Round(x), (int)Math.Round(y)));
+		}
+
+		[DevFlowAction("check.release", Description = "Release the left button at a screen position")]
+		public static string Release(double x, double y)
+		{
+			return Sent(WindowsNativeInput.TryMouseRelease((int)Math.Round(x), (int)Math.Round(y), true));
+		}
+
+		static string Sent(bool sent) => JsonSerializer.Serialize(new { sent });
+
 		[DevFlowAction("check.scroll-lines", Description = "Scroll down by a number of lines")]
-		public string ScrollLines(int lines)
+		public static string ScrollLines(int lines)
 		{
 			for (int i = 0; i < lines; i++)
 				editor.LineDown();
-			UpdateLayout();
+			window.UpdateLayout();
 			return State();
 		}
 
 		[DevFlowAction("check.swallow-next-button-up", Description = "Let the window handle the next release of the left button")]
-		public string SwallowNextButtonUp()
+		public static string SwallowNextButtonUp()
 		{
 			swallowNextButtonUp = true;
 			return State();
 		}
 
 		[DevFlowAction("check.open-dialog", Description = "Open a modal dialog over the editor")]
-		public string OpenDialog()
+		public static string OpenDialog()
 		{
-			Dispatcher.BeginInvoke(new Action(() => {
-				dialog = new Window { Title = "Dialog", Width = 300, Height = 200, Owner = this,
+			window.Dispatcher.BeginInvoke(new Action(() => {
+				dialog = new Window { Title = "Dialog", Width = 300, Height = 200, Owner = window,
 					WindowStartupLocation = WindowStartupLocation.CenterOwner };
 				dialog.ShowDialog();
 				dialog = null;
@@ -160,14 +187,14 @@ namespace WindowsCheck
 		}
 
 		[DevFlowAction("check.close-dialog", Description = "Close the dialog")]
-		public string CloseDialog()
+		public static string CloseDialog()
 		{
 			dialog?.Close();
 			return State();
 		}
 
 		[DevFlowAction("check.point", Description = "Screen position of a column in a line")]
-		public string PointOf(int line, int column)
+		public static string PointOf(int line, int column)
 		{
 			TextView view = editor.TextArea.TextView;
 			view.EnsureVisualLines();
@@ -177,7 +204,7 @@ namespace WindowsCheck
 		}
 
 		[DevFlowAction("check.marker-point", Description = "Screen position of the folding marker with this index")]
-		public string MarkerPoint(int index)
+		public static string MarkerPoint(int index)
 		{
 			var marker = (FrameworkElement)Markers()[index];
 			Point screen = marker.PointToScreen(new Point(marker.ActualWidth / 2, marker.ActualHeight / 2));
@@ -185,12 +212,12 @@ namespace WindowsCheck
 		}
 
 		[DevFlowAction("check.state", Description = "What the editor shows now")]
-		public string State()
+		public static string State()
 		{
 			List<UIElement> markers = Markers();
 			TextView view = editor.TextArea.TextView;
 			return JsonSerializer.Serialize(new Dictionary<string, object> {
-				["foreground"] = WindowsNativeInput.IsForegroundWindow(new WindowInteropHelper(this).Handle),
+				["foreground"] = WindowsNativeInput.IsForegroundWindow(new WindowInteropHelper(window).Handle),
 				["focused"] = editor.TextArea.IsKeyboardFocusWithin,
 				["textLength"] = editor.Document.TextLength,
 				["caretLine"] = editor.TextArea.Caret.Line,
@@ -209,7 +236,7 @@ namespace WindowsCheck
 			});
 		}
 
-		List<UIElement> Markers()
+		static List<UIElement> Markers()
 		{
 			var result = new List<UIElement>();
 			FoldingMargin margin = editor.TextArea.LeftMargins.OfType<FoldingMargin>().FirstOrDefault();

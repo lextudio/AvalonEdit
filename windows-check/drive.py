@@ -29,10 +29,19 @@ def act(name, *args):
 
 
 def pointer(kind, point):
-    answer = post("ui/actions/" + kind, {"x": point["x"], "y": point["y"], "global": True})
-    if "\"ok\": false" in json.dumps(answer).lower():
-        raise RuntimeError("%s: %s" % (kind, answer))
+    if not act(kind, point["x"], point["y"])["sent"]:
+        raise RuntimeError("Windows refused the mouse input: " + kind)
     time.sleep(0.15)
+
+
+def send_text(text):
+    if not act("type", text)["sent"]:
+        raise RuntimeError("Windows refused the keyboard input")
+
+
+def click(point):
+    pointer("press", point)
+    pointer("release", point)
 
 
 def wait(condition, what):
@@ -60,7 +69,7 @@ def reset():
 
 def typing():
     before = reset()
-    act("type", "x")
+    send_text("x")
     after = wait(lambda s: s["textLength"] == before["textLength"] + 1, "the character is typed")
     built, visible = after["builtLines"], after["visibleLines"]
     if "folding-redraw" in PATCHES:
@@ -89,12 +98,12 @@ def scrolling():
 def folding():
     before = reset()
     index = 3
-    pointer("click", act("marker-point", index))
+    click(act("marker-point", index))
     folded = wait(lambda s: s["foldedSections"] == 1, "the section is folded")
     length = folded["textLength"]
-    act("type", "y")
+    send_text("y")
     typed = wait(lambda s: s["textLength"] == length + 1, "a character is typed beside the folded section")
-    pointer("click", act("marker-point", index))
+    click(act("marker-point", index))
     opened = wait(lambda s: s["foldedSections"] == 0, "the section is open again")
     expect("a click on a marker folds and opens its section, also after typing",
            typed["foldedSections"] == 1 and opened["markers"] == before["markers"],
@@ -104,8 +113,8 @@ def folding():
 def drag():
     """Presses in line 5 and drags to line 7. The caller releases the button."""
     pointer("press", act("point", 5, 3))
-    pointer("drag-move", act("point", 6, 6))
-    pointer("drag-move", act("point", 7, 10))
+    pointer("move", act("point", 6, 6))
+    pointer("move", act("point", 7, 10))
     return wait(lambda s: s["mode"] == "Normal" and s["selectionLength"] > 0, "the drag selects text")
 
 
@@ -114,7 +123,7 @@ def selection_normal():
     selected = drag()
     pointer("release", act("point", 7, 10))
     wait(lambda s: s["leftButton"] == "Released", "the button is up")
-    pointer("drag-move", act("point", 12, 15))
+    pointer("move", act("point", 12, 15))
     after = act("state")
     expect("a normal drag selects, and moving afterwards changes nothing",
            after["mode"] == "None" and after["selectionLength"] == selected["selectionLength"] > 0,
@@ -127,7 +136,7 @@ def selection_release_handled_by_parent():
     act("swallow-next-button-up")
     pointer("release", act("point", 7, 10))
     wait(lambda s: s["leftButton"] == "Released" and s["swallowedButtonUps"] == 1, "the window handled the release")
-    pointer("drag-move", act("point", 12, 15))
+    pointer("move", act("point", 12, 15))
     after = act("state")
     seen = "%d characters, then %d; mode %s" % (selected["selectionLength"], after["selectionLength"], after["mode"])
     if "selection-button" in PATCHES:
@@ -147,7 +156,7 @@ def selection_dialog():
     pointer("release", act("point", 7, 10))
     act("close-dialog")
     wait(lambda s: not s["dialogOpen"] and s["leftButton"] == "Released", "the dialog is closed")
-    pointer("drag-move", act("point", 12, 15))
+    pointer("move", act("point", 12, 15))
     after = act("state")
     rows.append("| a dialog opens during the drag | reported only | %d characters, then %d; mode %s |"
                 % (selected["selectionLength"], after["selectionLength"], after["mode"]))

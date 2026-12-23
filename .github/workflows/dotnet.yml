@@ -59,6 +59,9 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
           "numeric=$($version.Split('-')[0])" >> $env:GITHUB_OUTPUT
 
+  # The packages are managed code and are built on Windows. No macOS job: GitHub's few macOS machines kept a finished
+  # publish waiting for hours. Start the program ICSharpCode.AvalonEdit.Tests on a Mac before a push
+  # instead; under dotnet test nothing registers OpenAvalon's geometry there, and the tests of drawings fail.
   validate:
     name: Validate (${{ matrix.name }})
     needs: version
@@ -68,9 +71,6 @@ jobs:
         include:
           - name: windows-x64
             runner: windows-2025
-            test: true
-          - name: macos-arm64
-            runner: macos-15
             test: true
     runs-on: ${{ matrix.runner }}
     steps:

@@ -101,6 +101,16 @@ namespace ICSharpCode.AvalonEdit.Editing
 				return;
 			}
 			context = newContext;
+			textArea.Caret.PositionChanged += OnSelectionChanged;
+			textArea.SelectionChanged += OnSelectionChanged;
+		}
+
+		// A caret that moves away from a composition ends it. Otherwise the text composed so far stays where it is and
+		// the chosen candidate goes to the new place. The context ignores the moves its own edits cause.
+		void OnSelectionChanged(object sender, EventArgs e)
+		{
+			GetSelection(out int start, out int end);
+			context.NotifySelectionChanged(new CoreTextRange { StartCaretPosition = start, EndCaretPosition = end });
 		}
 
 		/// <summary>
@@ -148,11 +158,16 @@ namespace ICSharpCode.AvalonEdit.Editing
 
 		void OnSelectionRequested(object sender, CoreTextSelectionRequestedEventArgs e)
 		{
-			ISegment segment = textArea.Selection.SurroundingSegment;
-			int start = segment != null ? segment.Offset : textArea.Caret.Offset;
-			int end = segment != null ? segment.EndOffset : textArea.Caret.Offset;
+			GetSelection(out int start, out int end);
 			e.Request.StartCaretPosition = start;
 			e.Request.EndCaretPosition = end;
+		}
+
+		void GetSelection(out int start, out int end)
+		{
+			ISegment segment = textArea.Selection.SurroundingSegment;
+			start = segment != null ? segment.Offset : textArea.Caret.Offset;
+			end = segment != null ? segment.EndOffset : textArea.Caret.Offset;
 		}
 
 		void OnTextUpdating(object sender, CoreTextTextUpdatingEventArgs e)
@@ -176,6 +191,8 @@ namespace ICSharpCode.AvalonEdit.Editing
 		void Release()
 		{
 			if (context != null) {
+				textArea.Caret.PositionChanged -= OnSelectionChanged;
+				textArea.SelectionChanged -= OnSelectionChanged;
 				context.SelectionRequested -= OnSelectionRequested;
 				context.TextUpdating -= OnTextUpdating;
 				context.Dispose();

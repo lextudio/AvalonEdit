@@ -80,9 +80,8 @@ namespace ICSharpCode.AvalonEdit.Editing
 				} else {
 					ISegment selection = textArea.Selection.SurroundingSegment;
 					var args = new CoreTextTextUpdatingEventArgs(text);
-					args.Range.StartCaretPosition = selection?.Offset ?? textArea.Caret.Offset - composed.Length;
-					args.Range.EndCaretPosition = selection?.EndOffset ?? textArea.Caret.Offset;
-					args.NewSelection.StartCaretPosition = args.NewSelection.EndCaretPosition = args.Range.StartCaretPosition + text.Length;
+					args.Range = new CoreTextRange(selection?.Offset ?? textArea.Caret.Offset - composed.Length, selection?.EndOffset ?? textArea.Caret.Offset);
+					args.NewSelection = new CoreTextRange(args.Range.StartCaretPosition + text.Length, args.Range.StartCaretPosition + text.Length);
 					context.RaiseTextUpdating(args);
 				}
 				composed = text;

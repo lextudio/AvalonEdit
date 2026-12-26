@@ -55,9 +55,8 @@ namespace ICSharpCode.AvalonEdit.Editing
 		void Compose(string text, int start, int end)
 		{
 			var args = new CoreTextTextUpdatingEventArgs(text);
-			args.Range.StartCaretPosition = start;
-			args.Range.EndCaretPosition = end;
-			args.NewSelection.StartCaretPosition = args.NewSelection.EndCaretPosition = start + text.Length;
+			args.Range = new CoreTextRange(start, end);
+			args.NewSelection = new CoreTextRange(start + text.Length, start + text.Length);
 			context.RaiseTextUpdating(args);
 		}
 

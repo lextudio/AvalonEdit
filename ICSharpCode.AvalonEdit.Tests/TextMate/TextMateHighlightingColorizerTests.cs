@@ -314,6 +314,43 @@ namespace ICSharpCode.AvalonEdit.TextMate
 			Assert.That(colorizer.GetTokenColors(1), Is.Not.Null);
 		}
 
+		// TokenizeLine leaves the line at once, as if the time limit had passed, until SlowCalls calls were made.
+		class SlowGrammar : System.Reflection.DispatchProxy
+		{
+			public IGrammar Grammar;
+			public int SlowCalls, Calls;
+
+			protected override object Invoke(System.Reflection.MethodInfo method, object[] arguments)
+			{
+				if (method.Name == nameof(IGrammar.TokenizeLine) && arguments.Length == 3)
+					arguments[2] = ++Calls <= SlowCalls ? TimeSpan.Zero : TimeSpan.FromSeconds(10);
+				return method.Invoke(Grammar, arguments);
+			}
+		}
+
+		[Test]
+		public void AGrammarThatStartsSlowly_ColorsAfterAPause()
+		{
+			var options = new RegistryOptions(ThemeName.DarkPlus);
+			var registry = new Registry(options);
+			var grammar = System.Reflection.DispatchProxy.Create<IGrammar, SlowGrammar>();
+			var slow = (SlowGrammar)(object)grammar;
+			slow.Grammar = registry.LoadGrammar(options.GetScopeByExtension(".cs"));
+			slow.SlowCalls = 7;
+			var textView = new TextView { Document = new TextDocument("class A { }") };
+			var colorizer = new TextMateHighlightingColorizer(textView.Document, textView, grammar, registry.GetTheme());
+			textView.LineTransformers.Add(colorizer);
+			Exception failure = null;
+			colorizer.Failed += (_, e) => failure = e.Exception;
+
+			var watch = System.Diagnostics.Stopwatch.StartNew();
+			Assert.That(ColorOf(colorizer, 1, "class"), Is.Not.Null.And.Not.Empty);
+
+			Assert.That(failure, Is.Null);
+			Assert.That(watch.Elapsed, Is.GreaterThan(TimeSpan.FromSeconds(0.9)));
+			Assert.That(slow.Calls, Is.EqualTo(8));
+		}
+
 		[Test]
 		public void Failure_RaisesFailedAndRemovesTheColorizer()
 		{

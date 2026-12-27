@@ -79,6 +79,12 @@ namespace ICSharpCode.AvalonEdit.TextMate
 		bool redrawScheduled;
 		const int MaximumConsecutiveTimeouts = 5;
 		int consecutiveTimeouts;
+		// After that many timeouts in a row nothing is tokenized for a while, each time for twice as long: a machine that is busy
+		// compiling a grammar for the first time gets there in the end, a pattern that never ends does not.
+		const int MaximumPauses = 5;
+		static readonly TimeSpan FirstPause = TimeSpan.FromSeconds(1);
+		int pauses;
+		System.Windows.Threading.DispatcherTimer pauseTimer;
 
 		/// <summary>
 		/// Raised once, on the UI thread, after tokenization failed. The colorizer has then disabled
@@ -165,6 +171,7 @@ namespace ICSharpCode.AvalonEdit.TextMate
 		{
 			disposed = true;
 			AbandonJob();
+			EndPause();
 			document.Changing -= DocumentChanging;
 			document.Changed -= DocumentChanged;
 			lines.Clear();
@@ -211,6 +218,7 @@ namespace ICSharpCode.AvalonEdit.TextMate
 				return;
 			failed = true;
 			AbandonJob();
+			EndPause();
 			System.Diagnostics.Trace.TraceWarning($"TextMate tokenization failed for '{document.FileName}': {ex}");
 			document.Changing -= DocumentChanging;
 			document.Changed -= DocumentChanged;
@@ -292,6 +300,8 @@ namespace ICSharpCode.AvalonEdit.TextMate
 						job.Target = lineNumber;
 					return Pending(lineNumber);
 				}
+				if (pauseTimer != null)
+					return Pending(lineNumber);
 				var line = document.GetLineByNumber(current);
 				if (line.Length > MaximumTokenizedLineLength) {
 					// Costs nothing, so it does not count against the pass budget either.
@@ -312,12 +322,10 @@ namespace ICSharpCode.AvalonEdit.TextMate
 					// A cold grammar (regex compilation, JIT) can exceed the limit once; the
 					// engine keeps what it compiled, so retry on a later pass and only give up
 					// when the line keeps timing out.
-					if (++consecutiveTimeouts >= MaximumConsecutiveTimeouts)
-						throw new TimeoutException($"TextMate tokenization of line {current} repeatedly exceeded its time limit.");
-					ScheduleRedraw();
+					TimedOut(current);
 					return Pending(lineNumber);
 				}
-				consecutiveTimeouts = 0;
+				consecutiveTimeouts = pauses = 0;
 				Store(current, new LineTokens(resultForLine.Tokens, state, resultForLine.RuleStack));
 				state = resultForLine.RuleStack;
 				tokenized++;
@@ -451,7 +459,7 @@ namespace ICSharpCode.AvalonEdit.TextMate
 					if (entry.Key >= job.InvalidFromLine)
 						break;
 					job.DeliveredThrough = entry.Key;
-					consecutiveTimeouts = 0;
+					consecutiveTimeouts = pauses = 0;
 					// With the cache full, a line far from what is on screen would be trimmed at
 					// once: only apply what its tokenization means for the cache (its old entry
 					// and marker go, the next line is verified against its state).
@@ -467,9 +475,8 @@ namespace ICSharpCode.AvalonEdit.TextMate
 				if (final) {
 					if (error != null)
 						throw error;
-					if (stoppedEarly && job.DeliveredThrough + 1 < job.InvalidFromLine
-					    && ++consecutiveTimeouts >= MaximumConsecutiveTimeouts)
-						throw new TimeoutException($"TextMate tokenization of line {job.DeliveredThrough + 1} repeatedly exceeded its time limit.");
+					if (stoppedEarly && job.DeliveredThrough + 1 < job.InvalidFromLine)
+						TimedOut(job.DeliveredThrough + 1);
 					// Cut short (changed document, time limit, target raised too late): the next
 					// render asks again and starts a job from what is cached now.
 					if (job.DeliveredThrough < job.Target)
@@ -508,7 +515,32 @@ namespace ICSharpCode.AvalonEdit.TextMate
 			}
 		}
 
-		// A line that timed out is retried in a later pass.
+		// UI thread. A line that timed out is tried again in a later pass, or after a pause; in the end this throws.
+		void TimedOut(int lineNumber)
+		{
+			if (++consecutiveTimeouts < MaximumConsecutiveTimeouts) {
+				ScheduleRedraw();
+				return;
+			}
+			if (pauses == MaximumPauses)
+				throw new TimeoutException($"TextMate tokenization of line {lineNumber} repeatedly exceeded its time limit.");
+			consecutiveTimeouts = 0;
+			pauseTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background, textView.Dispatcher) {
+				Interval = TimeSpan.FromTicks(FirstPause.Ticks << pauses++)
+			};
+			pauseTimer.Tick += delegate {
+				EndPause();
+				ScheduleRedraw();
+			};
+			pauseTimer.Start();
+		}
+
+		void EndPause()
+		{
+			pauseTimer?.Stop();
+			pauseTimer = null;
+		}
+
 		void ScheduleRedraw()
 		{
 			if (redrawScheduled || failed)

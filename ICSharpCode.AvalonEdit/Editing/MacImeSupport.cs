@@ -8,6 +8,7 @@ using System;
 using System.Linq;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Media;
 
 using ICSharpCode.AvalonEdit.Document;
@@ -22,6 +23,8 @@ namespace ICSharpCode.AvalonEdit.Editing
 		readonly CompositionUndo undo;
 		CoreTextEditContext context;
 		bool composing;
+		bool caretLeftComposition;
+		bool tookInputMethodFromWpf;
 		static MethodInfo tryGetNativeWindowHandle;
 		static bool nativeWindowHandleLookedUp;
 
@@ -81,7 +84,8 @@ namespace ICSharpCode.AvalonEdit.Editing
 			}
 			Rect windowRect = transform.TransformBounds(caretRect);
 
-			double dpiScale = VisualTreeHelper.GetDpi(textArea).DpiScaleX;
+			// Coordinates in a Wayland surface are logical at every scale.
+			double dpiScale = tookInputMethodFromWpf ? 1 : VisualTreeHelper.GetDpi(textArea).DpiScaleX;
 			context.NotifyCaretRectChanged(
 				windowRect.X * dpiScale, windowRect.Y * dpiScale,
 				windowRect.Width * dpiScale, windowRect.Height * dpiScale, dpiScale);
@@ -95,18 +99,31 @@ namespace ICSharpCode.AvalonEdit.Editing
 			Window window = Window.GetWindow(textArea);
 			if (window == null)
 				return;
-			if (!TryGetNativeWindowHandle(window, out IntPtr handle) || handle == IntPtr.Zero)
+			// A native Wayland window has a surface instead of a handle.
+			bool isWayland = WaylandWindow.TryGetSurface(window, out IntPtr display, out IntPtr surface);
+			IntPtr handle = IntPtr.Zero;
+			if (!isWayland && (!TryGetNativeWindowHandle(window, out handle) || handle == IntPtr.Zero))
 				return;
 
 			var newContext = CoreTextServicesManager.GetForCurrentView().CreateEditContext();
 			Connect(newContext);
-			if (!newContext.AttachToWindowHandle(handle)) {
+			if (!(isWayland ? newContext.AttachToWaylandSurface(display, surface) : newContext.AttachToWindowHandle(handle))) {
 				newContext.Dispose();
 				return;
+			}
+			if (isWayland) {
+				// WPF's own input method would type the same text again, and it does not know the caret of this editor. It
+				// lets go before this context takes the focus: the compositor has one state for the whole program, so a
+				// later "disable" would turn this one off.
+				InputMethod.SetIsInputMethodEnabled(textArea, false);
+				tookInputMethodFromWpf = true;
+				WaylandWindow.UpdateInputMethodsOfWpf();
 			}
 			context = newContext;
 			textArea.Caret.PositionChanged += OnSelectionChanged;
 			textArea.SelectionChanged += OnSelectionChanged;
+			// The Wayland adapter does not ask where the caret is: without this it would type at the start of the document.
+			OnSelectionChanged(null, EventArgs.Empty);
 		}
 
 		/// <summary>Lets the input method edit through this context.</summary>
@@ -198,6 +215,12 @@ namespace ICSharpCode.AvalonEdit.Editing
 			composing = false;
 			underline.Show(0, 0);
 			undo.End();
+			if (caretLeftComposition) {
+				caretLeftComposition = false;
+				// The adapter goes on behind the text it has put in, unless it is told where the caret is.
+				if (context != null)
+					OnSelectionChanged(null, EventArgs.Empty);
+			}
 		}
 
 		void OnTextUpdating(object sender, CoreTextTextUpdatingEventArgs e)
@@ -210,12 +233,27 @@ namespace ICSharpCode.AvalonEdit.Editing
 			if (!textArea.ReadOnlySectionProvider.CanInsert(start))
 				return;
 
+			// On Wayland a click ends the composition, but the text comes only after the click has moved the caret. The caret
+			// then stays there: taken back in the middle of the click, it would begin a selection up to the pointer.
+			ISegment composed = composing ? underline.Segment : null;
+			caretLeftComposition = composed != null && (textArea.Caret.Offset < composed.Offset || textArea.Caret.Offset > composed.EndOffset);
+
+			// Undo has taken the composed text out of the document: the input method still wants to replace it, and would
+			// replace the text behind it.
+			if (composed != null && composed.Length == 0)
+				start = end = composed.Offset;
+
 			textArea.Document.Replace(start, end - start, e.NewText);
+			// A selection that was replaced grows around the new text, and the next key would replace that.
+			if (!caretLeftComposition)
+				textArea.ClearSelection();
 			if (composing) {
 				underline.Show(start, e.NewText.Length);
 				undo.Update(start, e.NewText.Length);
 			}
 
+			if (caretLeftComposition)
+				return;
 			int newCaretOffset = Math.Max(0, Math.Min(e.NewSelection.EndCaretPosition, textArea.Document.TextLength));
 			textArea.Caret.Offset = newCaretOffset;
 		}
@@ -233,6 +271,10 @@ namespace ICSharpCode.AvalonEdit.Editing
 				context.CompositionCompleted -= OnCompositionCompleted;
 				context.Dispose();
 				context = null;
+				if (tookInputMethodFromWpf) {
+					tookInputMethodFromWpf = false;
+					textArea.ClearValue(InputMethod.IsInputMethodEnabledProperty);
+				}
 				OnCompositionCompleted(null, null);
 			}
 		}

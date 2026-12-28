@@ -129,6 +129,57 @@ namespace ICSharpCode.AvalonEdit.Editing
 		}
 
 		[Test]
+		public void ComposedTextThatReplacesASelectionIsNotSelected()
+		{
+			textArea.Selection = Selection.Create(textArea, 0, 2);
+			textArea.Caret.Offset = 2;
+			Start();
+			Compose("n", "ni", "\u4f60");
+			End();
+			Assert.That(textArea.Selection.IsEmpty, Is.True);
+			Assert.That(textArea.Caret.Offset, Is.EqualTo(1));
+			textArea.PerformTextInput("7");
+			Assert.That(Document.Text, Is.EqualTo("\u4f607\ncd"));
+		}
+
+		[Test]
+		public void TextCommittedAfterAClickElsewhereLeavesTheCaretThere()
+		{
+			if (byHost)
+				Assert.Ignore("A host types at the caret.");
+			Start();
+			Compose("n");
+			textArea.Caret.Offset = 5;
+			var args = new CoreTextTextUpdatingEventArgs("\u4f60");
+			args.Range = new CoreTextRange(1, 2);
+			args.NewSelection = new CoreTextRange(2, 2);
+			context.RaiseTextUpdating(args);
+			End();
+			Assert.That(Document.Text, Is.EqualTo("a\u4f60b\ncd"));
+			Assert.That(textArea.Caret.Offset, Is.EqualTo(5));
+			Assert.That(textArea.Selection.IsEmpty, Is.True);
+		}
+
+		[Test]
+		public void UndoDuringACompositionKeepsTheTextBehindIt()
+		{
+			if (byHost)
+				Assert.Ignore("A host types at the caret.");
+			Start();
+			Compose("n");
+			Assert.That(Undo(), Is.EqualTo("ab\ncd"));
+			foreach (string text in new[] { "ni", "\u4f60" }) {
+				var args = new CoreTextTextUpdatingEventArgs(text);
+				args.Range = new CoreTextRange(1, text == "ni" ? 2 : 3);
+				args.NewSelection = new CoreTextRange(1 + text.Length, 1 + text.Length);
+				context.RaiseTextUpdating(args);
+			}
+			End();
+			Assert.That(Document.Text, Is.EqualTo("a\u4f60b\ncd"));
+			Assert.That(textArea.Caret.Offset, Is.EqualTo(2));
+		}
+
+		[Test]
 		public void TwoCompositionsAreTwoSteps()
 		{
 			Start();

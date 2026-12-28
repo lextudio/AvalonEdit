@@ -38,6 +38,14 @@ namespace ICSharpCode.AvalonEdit.Editing
 		}
 
 		[Test]
+		public void WaylandSurfaceIsFound()
+		{
+			Assembly.Load("OpenAvalon.Wpf");
+			Assert.That(WaylandWindow.IsFound, Is.True);
+			Assert.That(WaylandWindow.HasSurfaceProperty, Is.True);
+		}
+
+		[Test]
 		public void PrimarySelectionInteropIsFound()
 		{
 			Assert.That(PrimarySelection.IsFound, Is.True);

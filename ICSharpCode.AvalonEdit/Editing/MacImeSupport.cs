@@ -95,7 +95,12 @@ namespace ICSharpCode.AvalonEdit.Editing
 		// window, whose surface never gets the input meant for the floating one.
 		Window GetWindow()
 		{
-			return PresentationSource.FromVisual(textArea)?.RootVisual as Window ?? Window.GetWindow(textArea);
+			Window window = Window.GetWindow(textArea);
+			// Only for Wayland; X11 and macOS keep the window they always had.
+			if (PresentationSource.FromVisual(textArea)?.RootVisual is Window root && root != window
+			    && WaylandWindow.TryGetSurface(root, out _, out _))
+				return root;
+			return window;
 		}
 
 		void Attach()

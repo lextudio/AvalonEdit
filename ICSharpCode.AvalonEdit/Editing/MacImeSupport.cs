@@ -66,7 +66,7 @@ namespace ICSharpCode.AvalonEdit.Editing
 		{
 			if (context == null)
 				return;
-			Window window = Window.GetWindow(textArea);
+			Window window = GetWindow();
 			if (window == null)
 				return;
 
@@ -91,12 +91,19 @@ namespace ICSharpCode.AvalonEdit.Editing
 				windowRect.Width * dpiScale, windowRect.Height * dpiScale, dpiScale);
 		}
 
+		// Window.GetWindow follows the logical parents, and in a floating window of a docking layout they lead to the main
+		// window, whose surface never gets the input meant for the floating one.
+		Window GetWindow()
+		{
+			return PresentationSource.FromVisual(textArea)?.RootVisual as Window ?? Window.GetWindow(textArea);
+		}
+
 		void Attach()
 		{
 			if (context != null)
 				return;
 
-			Window window = Window.GetWindow(textArea);
+			Window window = GetWindow();
 			if (window == null)
 				return;
 			// A native Wayland window has a surface instead of a handle.

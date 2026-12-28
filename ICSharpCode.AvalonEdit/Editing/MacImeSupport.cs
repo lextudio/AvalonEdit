@@ -265,6 +265,10 @@ namespace ICSharpCode.AvalonEdit.Editing
 			if (context != null) {
 				textArea.Caret.PositionChanged -= OnSelectionChanged;
 				textArea.SelectionChanged -= OnSelectionChanged;
+				// The compositor has one state for the whole program, and disposing alone leaves it on: the input method
+				// would take the keys of the next element, which may be one that cannot compose, and lose them.
+				if (tookInputMethodFromWpf)
+					context.NotifyFocusLeave();
 				context.SelectionRequested -= OnSelectionRequested;
 				context.TextUpdating -= OnTextUpdating;
 				context.CompositionStarted -= OnCompositionStarted;

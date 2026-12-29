@@ -568,6 +568,21 @@ namespace ICSharpCode.AvalonEdit.TextMate
 			});
 		}
 
+		/// <summary>
+		/// The TextMate scopes, outermost first, of the character at a zero-based column of a line, such as
+		/// "source.cs", "string.quoted.double.cs". Empty while the line is not tokenized yet and behind its last token.
+		/// </summary>
+		public IReadOnlyList<string> GetScopes(int lineNumber, int column)
+		{
+			if (failed || disposed)
+				return Array.Empty<string>();
+			foreach (var token in GetTokens(lineNumber).Tokens) {
+				if (token.StartIndex <= column && column < token.EndIndex)
+					return token.Scopes.ToArray();
+			}
+			return Array.Empty<string>();
+		}
+
 		/// <inheritdoc/>
 		public IEnumerable<MinimapColorSpan> GetMinimapColors(int lineNumber)
 		{

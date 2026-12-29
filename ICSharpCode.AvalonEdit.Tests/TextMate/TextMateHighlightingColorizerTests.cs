@@ -60,6 +60,19 @@ namespace ICSharpCode.AvalonEdit.TextMate
 		}
 
 		[Test]
+		public void Scopes_TellStringsAndCommentsFromCode()
+		{
+			var colorizer = CreateCSharpColorizer("var a = \"b\"; // c\nvar d = \"unclosed", out _);
+			ColorOf(colorizer, 2, "var");
+			string At(int line, int column) => string.Join(" ", colorizer.GetScopes(line, column));
+			Assert.That(At(1, 0), Does.StartWith("source.cs").And.Not.Contains("string"));
+			Assert.That(At(1, 9), Does.Contain("string.quoted.double"));
+			Assert.That(At(1, 16), Does.Contain("comment.line"));
+			Assert.That(At(2, 10), Does.Contain("string.quoted.double"));
+			Assert.That(colorizer.GetScopes(1, 500), Is.Empty);
+		}
+
+		[Test]
 		public void MultiLineComment_RetainsRuleStackOnLaterLines()
 		{
 			// Line 2 is inside the block comment, line 4 is a keyword again.

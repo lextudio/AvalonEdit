@@ -24,7 +24,10 @@ namespace ICSharpCode.AvalonEdit.Editing
 		CoreTextEditContext context;
 		bool composing;
 		bool caretLeftComposition;
+		bool isUpdatingText;
 		bool tookInputMethodFromWpf;
+		// The window that has lent the context, on X11.
+		Window lender;
 		static MethodInfo tryGetNativeWindowHandle;
 		static bool nativeWindowHandleLookedUp;
 
@@ -86,6 +89,11 @@ namespace ICSharpCode.AvalonEdit.Editing
 
 			// Coordinates in a Wayland surface are logical at every scale.
 			double dpiScale = tookInputMethodFromWpf ? 1 : VisualTreeHelper.GetDpi(textArea).DpiScaleX;
+			if (lender != null) {
+				// The context of OpenAvalon takes logical units and scales them itself.
+				context.NotifyCaretRectChanged(windowRect.X, windowRect.Y, windowRect.Width, windowRect.Height, dpiScale);
+				return;
+			}
 			context.NotifyCaretRectChanged(
 				windowRect.X * dpiScale, windowRect.Y * dpiScale,
 				windowRect.Width * dpiScale, windowRect.Height * dpiScale, dpiScale);
@@ -95,8 +103,10 @@ namespace ICSharpCode.AvalonEdit.Editing
 		// window, whose surface never gets the input meant for the floating one.
 		Window GetWindow()
 		{
+			if (lender != null)
+				return lender;
 			Window window = Window.GetWindow(textArea);
-			// Only for Wayland; X11 and macOS keep the window they always had.
+			// Only for Wayland and a lent context; macOS keeps the window it always had.
 			if (PresentationSource.FromVisual(textArea)?.RootVisual is Window root && root != window
 			    && WaylandWindow.TryGetSurface(root, out _, out _))
 				return root;
@@ -113,6 +123,8 @@ namespace ICSharpCode.AvalonEdit.Editing
 				return;
 			// A native Wayland window has a surface instead of a handle.
 			bool isWayland = WaylandWindow.TryGetSurface(window, out IntPtr display, out IntPtr surface);
+			if (!isWayland && TryBorrow(PresentationSource.FromVisual(textArea)?.RootVisual as Window ?? window))
+				return;
 			IntPtr handle = IntPtr.Zero;
 			if (!isWayland && (!TryGetNativeWindowHandle(window, out handle) || handle == IntPtr.Zero))
 				return;
@@ -132,10 +144,40 @@ namespace ICSharpCode.AvalonEdit.Editing
 				WaylandWindow.UpdateInputMethodsOfWpf();
 			}
 			context = newContext;
+			FollowSelection();
+		}
+
+		void FollowSelection()
+		{
 			textArea.Caret.PositionChanged += OnSelectionChanged;
 			textArea.SelectionChanged += OnSelectionChanged;
-			// The Wayland adapter does not ask where the caret is: without this it would type at the start of the document.
+			// The Linux adapters do not ask where the caret is: without this they would type at the start of the document.
 			OnSelectionChanged(null, EventArgs.Empty);
+		}
+
+		// On X11 the window passes its keys to the input method through its own context only. A context attached here gets
+		// none, and OpenAvalon, which cannot know the caret of this editor, showed the composed text in its top left corner.
+		bool TryBorrow(Window window)
+		{
+			CoreTextEditContext lent = LentTextEditContext.Borrow(window, this, OnLoanEnded);
+			if (lent == null)
+				return false;
+			Connect(lent);
+			context = lent;
+			lender = window;
+			FollowSelection();
+			return true;
+		}
+
+		// The context belongs to the window: it is neither told to let go nor disposed here.
+		void OnLoanEnded()
+		{
+			if (lender == null)
+				return;
+			lender = null;
+			Disconnect();
+			context = null;
+			OnCompositionCompleted(null, null);
 		}
 
 		/// <summary>Lets the input method edit through this context.</summary>
@@ -156,6 +198,12 @@ namespace ICSharpCode.AvalonEdit.Editing
 		// the chosen candidate goes to the new place. The context ignores the moves its own edits cause.
 		void OnSelectionChanged(object sender, EventArgs e)
 		{
+			if (lender != null && composing && !isUpdatingText) {
+				// IBus would go on where the composition began. The next loan is a new context, which knows nothing of it.
+				Release();
+				OnGotKeyboardFocus();
+				return;
+			}
 			GetSelection(out int start, out int end);
 			context.NotifySelectionChanged(new CoreTextRange { StartCaretPosition = start, EndCaretPosition = end });
 		}
@@ -237,6 +285,16 @@ namespace ICSharpCode.AvalonEdit.Editing
 
 		void OnTextUpdating(object sender, CoreTextTextUpdatingEventArgs e)
 		{
+			isUpdatingText = true;
+			try {
+				UpdateText(e);
+			} finally {
+				isUpdatingText = false;
+			}
+		}
+
+		void UpdateText(CoreTextTextUpdatingEventArgs e)
+		{
 			int start = Math.Min(e.Range.StartCaretPosition, e.Range.EndCaretPosition);
 			int end = Math.Max(e.Range.StartCaretPosition, e.Range.EndCaretPosition);
 			start = Math.Max(0, Math.Min(start, textArea.Document.TextLength));
@@ -270,21 +328,32 @@ namespace ICSharpCode.AvalonEdit.Editing
 			textArea.Caret.Offset = newCaretOffset;
 		}
 
+		void Disconnect()
+		{
+			textArea.Caret.PositionChanged -= OnSelectionChanged;
+			textArea.SelectionChanged -= OnSelectionChanged;
+			context.SelectionRequested -= OnSelectionRequested;
+			context.TextUpdating -= OnTextUpdating;
+			context.CompositionStarted -= OnCompositionStarted;
+			context.CompositionCompleted -= OnCompositionCompleted;
+		}
+
 		public void Dispose() => Release();
 
 		void Release()
 		{
+			if (lender != null) {
+				LentTextEditContext.Return(lender, this);
+				// A window that is closed already does not answer.
+				OnLoanEnded();
+				return;
+			}
 			if (context != null) {
-				textArea.Caret.PositionChanged -= OnSelectionChanged;
-				textArea.SelectionChanged -= OnSelectionChanged;
 				// The compositor has one state for the whole program, and disposing alone leaves it on: the input method
 				// would take the keys of the next element, which may be one that cannot compose, and lose them.
 				if (tookInputMethodFromWpf)
 					context.NotifyFocusLeave();
-				context.SelectionRequested -= OnSelectionRequested;
-				context.TextUpdating -= OnTextUpdating;
-				context.CompositionStarted -= OnCompositionStarted;
-				context.CompositionCompleted -= OnCompositionCompleted;
+				Disconnect();
 				context.Dispose();
 				context = null;
 				if (tookInputMethodFromWpf) {

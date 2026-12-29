@@ -63,6 +63,7 @@ namespace ICSharpCode.AvalonEdit.Rendering
 		/// This method splits <see cref="VisualLineElement"/>s as necessary to ensure that the region
 		/// can be colored by setting the <see cref="VisualLineElement.TextRunProperties"/> of whole elements,
 		/// and then calls the <paramref name="action"/> on all elements in the region.
+		/// A surrogate pair is never split: the character belongs to the region of its first half.
 		/// </summary>
 		/// <param name="visualStartColumn">Start visual column of the region to change</param>
 		/// <param name="visualEndColumn">End visual column of the region to change</param>
@@ -78,6 +79,11 @@ namespace ICSharpCode.AvalonEdit.Rendering
 				if (e.VisualColumn < visualStartColumn &&
 				    e.VisualColumn + e.VisualLength > visualStartColumn)
 				{
+					if (IsInsideCharacter(e, visualStartColumn)) {
+						visualStartColumn++;
+						i--;
+						continue;
+					}
 					if (e.CanSplit) {
 						e.Split(visualStartColumn, CurrentElements, i--);
 						continue;
@@ -85,6 +91,11 @@ namespace ICSharpCode.AvalonEdit.Rendering
 				}
 				if (e.VisualColumn >= visualStartColumn && e.VisualColumn < visualEndColumn) {
 					if (e.VisualColumn + e.VisualLength > visualEndColumn) {
+						if (IsInsideCharacter(e, visualEndColumn)) {
+							visualEndColumn++;
+							i--;
+							continue;
+						}
 						if (e.CanSplit) {
 							e.Split(visualEndColumn, CurrentElements, i--);
 							continue;
@@ -94,6 +105,12 @@ namespace ICSharpCode.AvalonEdit.Rendering
 					}
 				}
 			}
+		}
+
+		// WPF draws half of a surrogate pair as an empty box, so the two halves must stay in one text run.
+		static bool IsInsideCharacter(VisualLineElement element, int visualColumn)
+		{
+			return element is VisualLineText text && text.IsInsideSurrogatePair(visualColumn);
 		}
 
 		/// <summary>

@@ -79,6 +79,16 @@ namespace ICSharpCode.AvalonEdit.Rendering
 			return char.IsWhiteSpace(parentVisualLine.Document.GetCharAt(offset));
 		}
 
+		/// <summary>
+		/// Gets whether the visual column, which must be inside this element, is between the two halves of a surrogate pair.
+		/// </summary>
+		internal bool IsInsideSurrogatePair(int visualColumn)
+		{
+			int offset = visualColumn - this.VisualColumn + parentVisualLine.FirstDocumentLine.Offset + this.RelativeTextOffset;
+			return char.IsLowSurrogate(parentVisualLine.Document.GetCharAt(offset))
+				&& char.IsHighSurrogate(parentVisualLine.Document.GetCharAt(offset - 1));
+		}
+
 		/// <inheritdoc/>
 		public override TextSpan<CultureSpecificCharacterBufferRange> GetPrecedingText(int visualColumnLimit, ITextRunConstructionContext context)
 		{

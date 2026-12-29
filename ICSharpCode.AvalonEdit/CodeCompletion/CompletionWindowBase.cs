@@ -251,13 +251,17 @@ namespace ICSharpCode.AvalonEdit.CodeCompletion
 		{
 			if (parentWindow != null)
 				parentWindow.Activate();
+			// Where the parent window stayed active, activating it does not bring the focus back.
+			if (IsKeyboardFocusWithin)
+				this.TextArea.Focus();
 		}
 
 		void CloseIfFocusLost()
 		{
 			if (CloseOnFocusLost) {
 				Debug.WriteLine("CloseIfFocusLost: this.IsActive=" + this.IsActive + " IsTextAreaFocused=" + IsTextAreaFocused);
-				if (!this.IsActive && !IsTextAreaFocused) {
+				// OpenAvalon does not activate this window for a click on an entry, which takes the focus all the same.
+				if (!this.IsActive && !IsKeyboardFocusWithin && !IsTextAreaFocused) {
 					Close();
 				}
 			}

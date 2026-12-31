@@ -34,6 +34,7 @@ namespace ICSharpCode.AvalonEdit.Editing
 		EventHandler requerySuggestedHandler; // we need to keep the event handler instance alive because CommandManager.RequerySuggested uses weak references
 		bool isReadOnly;
 		readonly MacImeSupport macImeSupport;
+		readonly InlineComposition composition;
 
 		public ImeSupport(TextArea textArea)
 		{
@@ -42,6 +43,10 @@ namespace ICSharpCode.AvalonEdit.Editing
 			this.textArea = textArea;
 			if (!OperatingSystem.IsWindows())
 				macImeSupport = new MacImeSupport(textArea);
+			else {
+				composition = new InlineComposition(textArea);
+				composition.CaretLeft += OnCaretLeftComposition;
+			}
 			InputMethod.SetIsInputMethodSuspended(this.textArea, textArea.Options.EnableImeSupport);
 			// We listen to CommandManager.RequerySuggested for both caret offset changes and changes to the set of read-only sections.
 			// This is because there's no dedicated event for read-only section changes; but RequerySuggested needs to be raised anyways
@@ -105,8 +110,18 @@ namespace ICSharpCode.AvalonEdit.Editing
 			}
 		}
 
+		// The message of the input method changes the document, so it must not come while the caret is moving.
+		void OnCaretLeftComposition(object sender, EventArgs e)
+		{
+			textArea.Dispatcher.BeginInvoke(new Action(delegate {
+				if (composition.Segment != null && currentContext != IntPtr.Zero)
+					ImeNativeWrapper.CompleteComposition(currentContext);
+			}));
+		}
+
 		void ClearContext()
 		{
+			composition.Drop();
 			if (hwndSource != null) {
 				ImeNativeWrapper.ImmAssociateContext(hwndSource.Handle, previousContext);
 				ImeNativeWrapper.ImmReleaseContext(defaultImeWnd, currentContext);
@@ -128,8 +143,9 @@ namespace ICSharpCode.AvalonEdit.Editing
 					defaultImeWnd = ImeNativeWrapper.ImmGetDefaultIMEWnd(IntPtr.Zero);
 					currentContext = ImeNativeWrapper.ImmGetContext(defaultImeWnd);
 				}
-				previousContext = ImeNativeWrapper.ImmAssociateContext(hwndSource.Handle, currentContext);
+				// Before the context: associating it sends WM_IME_SETCONTEXT.
 				hwndSource.AddHook(WndProc);
+				previousContext = ImeNativeWrapper.ImmAssociateContext(hwndSource.Handle, currentContext);
 				// UpdateCompositionWindow() will be called by the caret becoming visible
 
 				var threadMgr = ImeNativeWrapper.GetTextFrameworkThreadManager();
@@ -154,11 +170,43 @@ namespace ICSharpCode.AvalonEdit.Editing
 						CreateContext();
 					}
 					break;
-				case ImeNativeWrapper.WM_IME_COMPOSITION:
+				// The composed text is shown in the document. Windows opens its own composition window for a message that
+				// reaches the default window procedure.
+				case ImeNativeWrapper.WM_IME_SETCONTEXT:
+					handled = true;
+					return ImeNativeWrapper.SetContextWithoutCompositionWindow(hWnd, wParam, lParam);
+				case ImeNativeWrapper.WM_IME_STARTCOMPOSITION:
+					handled = true;
 					UpdateCompositionWindow();
+					break;
+				case ImeNativeWrapper.WM_IME_COMPOSITION:
+					handled = true;
+					OnComposition(unchecked((int)lParam.ToInt64()));
+					break;
+				case ImeNativeWrapper.WM_IME_ENDCOMPOSITION:
+					handled = true;
+					composition.Drop();
 					break;
 			}
 			return IntPtr.Zero;
+		}
+
+		void OnComposition(int changes)
+		{
+			if (currentContext == IntPtr.Zero)
+				return;
+			// One message can bring accepted text and the start of the next composition.
+			if ((changes & ImeNativeWrapper.GCS_RESULTSTR) != 0)
+				composition.Accept(ImeNativeWrapper.GetCompositionString(currentContext, ImeNativeWrapper.GCS_RESULTSTR));
+			if ((changes & ImeNativeWrapper.GCS_COMPSTR) != 0 || changes == 0) {
+				string text = changes == 0 ? string.Empty : ImeNativeWrapper.GetCompositionString(currentContext, ImeNativeWrapper.GCS_COMPSTR);
+				composition.Update(text, ImeNativeWrapper.GetCompositionCaret(currentContext));
+			} else if ((changes & ImeNativeWrapper.GCS_CURSORPOS) != 0 && composition.Segment is { } segment) {
+				composition.Update(textArea.Document.GetText(segment), ImeNativeWrapper.GetCompositionCaret(currentContext));
+			}
+			// The place of the caret is unknown until the changed line is laid out.
+			textArea.TextView.EnsureVisualLines();
+			UpdateCompositionWindow();
 		}
 
 		public void UpdateCompositionWindow()
@@ -169,7 +217,12 @@ namespace ICSharpCode.AvalonEdit.Editing
 			}
 			if (currentContext != IntPtr.Zero) {
 				ImeNativeWrapper.SetCompositionFont(hwndSource, currentContext, textArea);
-				ImeNativeWrapper.SetCompositionWindow(hwndSource, currentContext, textArea);
+				// The list of candidates stands below the start of the composed text.
+				TextViewPosition position = textArea.Caret.Position;
+				if (composition.Segment is { } segment && textArea.Caret.Offset >= segment.Offset && textArea.Caret.Offset <= segment.EndOffset)
+					position = new TextViewPosition(textArea.Document.GetLocation(segment.Offset),
+						Math.Max(0, position.VisualColumn - (textArea.Caret.Offset - segment.Offset)));
+				ImeNativeWrapper.SetCompositionWindow(hwndSource, currentContext, textArea, position);
 			}
 		}
 	}

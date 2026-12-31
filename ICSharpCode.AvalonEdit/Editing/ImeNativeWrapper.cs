@@ -78,8 +78,14 @@ namespace ICSharpCode.AvalonEdit.Editing
 
 		const int CPS_CANCEL = 0x4;
 		const int NI_COMPOSITIONSTR = 0x15;
-		const int GCS_COMPSTR = 0x0008;
+		const int CPS_COMPLETE = 0x1;
+		const long ISC_SHOWUICOMPOSITIONWINDOW = 0x80000000;
+		public const int GCS_COMPSTR = 0x0008;
+		public const int GCS_CURSORPOS = 0x0080;
+		public const int GCS_RESULTSTR = 0x0800;
 
+		public const int WM_IME_STARTCOMPOSITION = 0x10D;
+		public const int WM_IME_ENDCOMPOSITION = 0x10E;
 		public const int WM_IME_COMPOSITION = 0x10F;
 		public const int WM_IME_SETCONTEXT = 0x281;
 		public const int WM_INPUTLANGCHANGE = 0x51;
@@ -105,6 +111,11 @@ namespace ICSharpCode.AvalonEdit.Editing
 		[DllImport("imm32.dll")]
 		[return: MarshalAs(UnmanagedType.Bool)]
 		static extern bool ImmGetCompositionFont(IntPtr hIMC, out LOGFONT font);
+
+		[DllImport("imm32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+		static extern int ImmGetCompositionStringW(IntPtr hIMC, int dwIndex, [Out] byte[] lpBuf, int dwBufLen);
+		[DllImport("user32.dll", ExactSpelling = true)]
+		static extern IntPtr DefWindowProcW(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
 		[DllImport("msctf.dll")]
 		static extern int TF_CreateThreadMgr(out ITfThreadMgr threadMgr);
@@ -133,12 +144,41 @@ namespace ICSharpCode.AvalonEdit.Editing
 			return ImmNotifyIME(hIMC, NI_COMPOSITIONSTR, CPS_CANCEL);
 		}
 
-		public static bool SetCompositionWindow(HwndSource source, IntPtr hIMC, TextArea textArea)
+		/// <summary>Makes the input method accept the composed text as it is.</summary>
+		public static bool CompleteComposition(IntPtr hIMC)
+		{
+			return ImmNotifyIME(hIMC, NI_COMPOSITIONSTR, CPS_COMPLETE);
+		}
+
+		/// <summary>The composed or the accepted text.</summary>
+		public static string GetCompositionString(IntPtr hIMC, int index)
+		{
+			int length = ImmGetCompositionStringW(hIMC, index, null, 0);
+			if (length <= 0)
+				return string.Empty;
+			byte[] buffer = new byte[length];
+			length = ImmGetCompositionStringW(hIMC, index, buffer, length);
+			return length <= 0 ? string.Empty : System.Text.Encoding.Unicode.GetString(buffer, 0, Math.Min(length, buffer.Length));
+		}
+
+		/// <summary>The place of the caret in the composed text.</summary>
+		public static int GetCompositionCaret(IntPtr hIMC)
+		{
+			return Math.Max(0, ImmGetCompositionStringW(hIMC, GCS_CURSORPOS, null, 0) & 0xFFFF);
+		}
+
+		/// <summary>Handles WM_IME_SETCONTEXT: Windows shows the candidates, but not the composed text.</summary>
+		public static IntPtr SetContextWithoutCompositionWindow(IntPtr hWnd, IntPtr wParam, IntPtr lParam)
+		{
+			return DefWindowProcW(hWnd, WM_IME_SETCONTEXT, wParam, new IntPtr(unchecked((int)(lParam.ToInt64() & ~ISC_SHOWUICOMPOSITIONWINDOW))));
+		}
+
+		public static bool SetCompositionWindow(HwndSource source, IntPtr hIMC, TextArea textArea, TextViewPosition position)
 		{
 			if (textArea == null)
 				throw new ArgumentNullException("textArea");
 			Rect textViewBounds = textArea.TextView.GetBounds(source);
-			Rect characterBounds = textArea.TextView.GetCharacterBounds(textArea.Caret.Position, source);
+			Rect characterBounds = textArea.TextView.GetCharacterBounds(position, source);
 			CompositionForm form = new CompositionForm();
 			form.dwStyle = 0x0020;
 			form.ptCurrentPos.x = (int)Math.Max(characterBounds.Left, textViewBounds.Left);

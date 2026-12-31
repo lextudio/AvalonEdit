@@ -52,13 +52,13 @@ namespace ICSharpCode.AvalonEdit.CodeCompletion
 		{
 			Rect caret = this.TextArea.Caret.CalculateCaretRectangle();
 			Point pointOnScreen = this.TextArea.TextView.PointToScreen(caret.Location - this.TextArea.TextView.ScrollOffset);
-			// WinForms Screen.FromPoint has no cross-platform equivalent; approximate with the
-			// primary work area (single-monitor assumption, stop caring about WinForms).
-			// SystemParameters.WorkArea is already device independent, like MaxWidth/MaxHeight.
-			Rect workingArea = SystemParameters.WorkArea;
+			// The working area is in the units of PointToScreen, MaxWidth and MaxHeight are device independent.
+			double unit = this.TextArea.TextView.GetScreenUnitsPerDip();
+			Rect workingArea = ScreenArea.GetWorkingArea(pointOnScreen, unit);
+			double width = workingArea.Width / unit;
 
-			MaxHeight = workingArea.Height;
-			MaxWidth = Math.Min(workingArea.Width, Math.Max(1000, workingArea.Width * 0.6));
+			MaxHeight = workingArea.Height / unit;
+			MaxWidth = Math.Min(width, Math.Max(1000, width * 0.6));
 
 			base.OnSourceInitialized(e);
 		}

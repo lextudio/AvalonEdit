@@ -91,9 +91,54 @@ namespace ICSharpCode.AvalonEdit.Utils
 			return SafeNativeMethods.DestroyCaret();
 		}
 
+		/// <summary>
+		/// Gets the working area of the monitor nearest to the point, both in physical pixels. False when not on Windows.
+		/// </summary>
+		public static bool TryGetWorkingArea(Point pointOnScreen, out Rect area)
+		{
+			area = Rect.Empty;
+			if (!OperatingSystem.IsWindows())
+				return false;
+			const int MONITOR_DEFAULTTONEAREST = 2;
+			var point = new POINT { X = (int)Math.Floor(pointOnScreen.X), Y = (int)Math.Floor(pointOnScreen.Y) };
+			var info = new MONITORINFO { Size = Marshal.SizeOf<MONITORINFO>() };
+			if (!SafeNativeMethods.GetMonitorInfoW(SafeNativeMethods.MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST), ref info))
+				return false;
+			area = new Rect(new Point(info.Work.Left, info.Work.Top), new Point(info.Work.Right, info.Work.Bottom));
+			return true;
+		}
+
+		[StructLayout(LayoutKind.Sequential)]
+		struct POINT
+		{
+			public int X, Y;
+		}
+
+		[StructLayout(LayoutKind.Sequential)]
+		struct RECT
+		{
+			public int Left, Top, Right, Bottom;
+		}
+
+		[StructLayout(LayoutKind.Sequential)]
+		struct MONITORINFO
+		{
+			public int Size;
+			public RECT Monitor;
+			public RECT Work;
+			public uint Flags;
+		}
+
 		[SuppressUnmanagedCodeSecurity]
 		static class SafeNativeMethods
 		{
+			[DllImport("user32.dll")]
+			public static extern IntPtr MonitorFromPoint(POINT point, int flags);
+
+			[DllImport("user32.dll")]
+			[return: MarshalAs(UnmanagedType.Bool)]
+			public static extern bool GetMonitorInfoW(IntPtr monitor, ref MONITORINFO info);
+
 			[DllImport("user32.dll")]
 			public static extern int GetCaretBlinkTime();
 

@@ -339,7 +339,7 @@ namespace ICSharpCode.AvalonEdit.CodeCompletion
 				return;
 			
 			// PointToScreen reports physical pixels for a native window and the platform's logical (device independent)
-			// coordinates for a portable one; Window.Left/Top and SystemParameters.WorkArea are always device independent.
+			// coordinates for a portable one; Window.Left/Top are always device independent.
 			// Work in PointToScreen's units, then convert the result back.
 			double unit = textView.GetScreenUnitsPerDip();
 			Point location = textView.PointToScreen(visualLocation - textView.ScrollOffset);
@@ -347,10 +347,7 @@ namespace ICSharpCode.AvalonEdit.CodeCompletion
 
 			Size completionWindowSize = new Size(this.ActualWidth * unit, this.ActualHeight * unit);
 			Rect bounds = new Rect(location, completionWindowSize);
-			// WinForms Screen.GetWorkingArea has no cross-platform equivalent; approximate with
-			// the primary work area (single-monitor assumption, stop caring about WinForms).
-			Rect workArea = SystemParameters.WorkArea;
-			Rect workingScreen = new Rect(workArea.X * unit, workArea.Y * unit, workArea.Width * unit, workArea.Height * unit);
+			Rect workingScreen = ScreenArea.GetWorkingArea(location, unit);
 			if (!workingScreen.Contains(bounds)) {
 				if (bounds.Left < workingScreen.Left) {
 					bounds.X = workingScreen.Left;

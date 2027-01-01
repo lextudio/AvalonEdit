@@ -76,7 +76,9 @@ namespace ICSharpCode.AvalonEdit.CodeCompletion
 			if (textArea == null)
 				throw new ArgumentNullException("textArea");
 			this.TextArea = textArea;
-			parentWindow = Window.GetWindow(textArea);
+			// Window.GetWindow follows the logical parents, and in a floating window of a docking layout they lead to the main
+			// window: this window would open behind the floating one.
+			parentWindow = PresentationSource.FromVisual(textArea)?.RootVisual as Window ?? Window.GetWindow(textArea);
 			this.Owner = parentWindow;
 			this.AddHandler(MouseUpEvent, new MouseButtonEventHandler(OnMouseUp), true);
 

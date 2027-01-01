@@ -1,14 +1,14 @@
 <Project Sdk="OpenAvalon.Sdk">
   <!-- TextMate (VS Code grammar) highlighting for AvalonEdit, kept out of the core package so that
        users who do not want TextMateSharp do not take the dependency. It is versioned in lockstep
-       with ICSharpCode.AvalonEdit.OpenAvalon: the publish workflow packs both at the version it
+       with LeXtudio.Editor.OpenAvalon: the publish workflow packs both at the version it
        resolves. -->
   <PropertyGroup>
     <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>ICSharpCode.AvalonEdit.TextMate</RootNamespace>
     <AssemblyName>ICSharpCode.AvalonEdit.TextMate</AssemblyName>
-    <PackageId>ICSharpCode.AvalonEdit.TextMate.OpenAvalon</PackageId>
+    <PackageId>LeXtudio.Editor.TextMate.OpenAvalon</PackageId>
     <UseWPF>true</UseWPF>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <SignAssembly>true</SignAssembly>

@@ -12,7 +12,7 @@
     <RootNamespace>ICSharpCode.AvalonEdit</RootNamespace>
     <AssemblyName>ICSharpCode.AvalonEdit</AssemblyName>
     <!-- Preserve the assembly identity; the package itself is specific to OpenAvalon. -->
-    <PackageId>ICSharpCode.AvalonEdit.OpenAvalon</PackageId>
+    <PackageId>LeXtudio.Editor.OpenAvalon</PackageId>
     <UseWPF>true</UseWPF>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <SignAssembly>true</SignAssembly>

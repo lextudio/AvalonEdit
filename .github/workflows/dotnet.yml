@@ -106,7 +106,7 @@ jobs:
           dotnet pack ICSharpCode.AvalonEdit/ICSharpCode.AvalonEdit.csproj -c Release --no-build -o nupkg -p:Version=$version -p:AssemblyVersion=$numeric -p:FileVersion=$numeric
           dotnet pack ICSharpCode.AvalonEdit.TextMate/ICSharpCode.AvalonEdit.TextMate.csproj -c Release --no-build -o nupkg -p:Version=$version -p:AssemblyVersion=$numeric -p:FileVersion=$numeric
           # Both packages are versioned in lockstep at the version the version job resolved.
-          $expected = @("ICSharpCode.AvalonEdit.OpenAvalon.$version.nupkg", "ICSharpCode.AvalonEdit.TextMate.OpenAvalon.$version.nupkg")
+          $expected = @("LeXtudio.Editor.OpenAvalon.$version.nupkg", "LeXtudio.Editor.TextMate.OpenAvalon.$version.nupkg")
           $found = @(Get-ChildItem nupkg -Filter '*.nupkg' -File).Name | Sort-Object
           if (($found -join '|') -ne (($expected | Sort-Object) -join '|')) {
             throw "Expected exactly $($expected -join ' and '), found: $($found -join ', ')."
@@ -141,7 +141,7 @@ jobs:
         shell: pwsh
         run: |
           $version = '${{ needs.version.outputs.version }}'
-          $expected = @("ICSharpCode.AvalonEdit.OpenAvalon.$version.nupkg", "ICSharpCode.AvalonEdit.TextMate.OpenAvalon.$version.nupkg")
+          $expected = @("LeXtudio.Editor.OpenAvalon.$version.nupkg", "LeXtudio.Editor.TextMate.OpenAvalon.$version.nupkg")
           $found = @(Get-ChildItem nupkg -Filter '*.nupkg' -File).Name | Sort-Object
           if (($found -join '|') -ne (($expected | Sort-Object) -join '|')) {
             throw "Expected exactly $($expected -join ' and '), found: $($found -join ', ')."

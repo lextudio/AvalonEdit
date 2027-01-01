@@ -106,17 +106,18 @@ jobs:
           dotnet pack ICSharpCode.AvalonEdit/ICSharpCode.AvalonEdit.csproj -c Release --no-build -o nupkg -p:Version=$version -p:AssemblyVersion=$numeric -p:FileVersion=$numeric
           dotnet pack ICSharpCode.AvalonEdit.TextMate/ICSharpCode.AvalonEdit.TextMate.csproj -c Release --no-build -o nupkg -p:Version=$version -p:AssemblyVersion=$numeric -p:FileVersion=$numeric
           # Both packages are versioned in lockstep at the version the version job resolved.
-          $expected = @("LeXtudio.Editor.OpenAvalon.$version.nupkg", "LeXtudio.Editor.TextMate.OpenAvalon.$version.nupkg")
-          $found = @(Get-ChildItem nupkg -Filter '*.nupkg' -File).Name | Sort-Object
+          $expected = foreach ($id in 'LeXtudio.Editor.OpenAvalon', 'LeXtudio.Editor.TextMate.OpenAvalon') { "$id.$version.nupkg", "$id.$version.snupkg" }
+          $found = @(Get-ChildItem nupkg -File).Name | Sort-Object
           if (($found -join '|') -ne (($expected | Sort-Object) -join '|')) {
-            throw "Expected exactly $($expected -join ' and '), found: $($found -join ', ')."
+            throw "Expected exactly $($expected -join ', '), found: $($found -join ', ')."
           }
       - name: Upload validated package
         if: matrix.name == 'windows-x64'
         uses: actions/upload-artifact@v7
         with:
           name: avalonedit-nupkg
-          path: nupkg/*.nupkg
+          # GitHub Packages keeps no symbol packages; dist.publish2nugetdotorg.ps1 takes them from this artifact.
+          path: nupkg/*
           if-no-files-found: error
       - name: Test
         if: matrix.test
@@ -141,10 +142,10 @@ jobs:
         shell: pwsh
         run: |
           $version = '${{ needs.version.outputs.version }}'
-          $expected = @("LeXtudio.Editor.OpenAvalon.$version.nupkg", "LeXtudio.Editor.TextMate.OpenAvalon.$version.nupkg")
-          $found = @(Get-ChildItem nupkg -Filter '*.nupkg' -File).Name | Sort-Object
+          $expected = foreach ($id in 'LeXtudio.Editor.OpenAvalon', 'LeXtudio.Editor.TextMate.OpenAvalon') { "$id.$version.nupkg", "$id.$version.snupkg" }
+          $found = @(Get-ChildItem nupkg -File).Name | Sort-Object
           if (($found -join '|') -ne (($expected | Sort-Object) -join '|')) {
-            throw "Expected exactly $($expected -join ' and '), found: $($found -join ', ')."
+            throw "Expected exactly $($expected -join ', '), found: $($found -join ', ')."
           }
       - name: Push public package
         shell: pwsh
@@ -154,7 +155,7 @@ jobs:
           $packages = @(Get-ChildItem nupkg -Filter '*.nupkg' -File -ErrorAction Stop)
           if ($packages.Count -ne 2) { throw "Expected two validated AvalonEdit packages, found $($packages.Count)." }
           foreach ($package in $packages) {
-            dotnet nuget push $package.FullName --api-key $env:GITHUB_TOKEN --source https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json --skip-duplicate
+            dotnet nuget push $package.FullName --api-key $env:GITHUB_TOKEN --source https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json --no-symbols --skip-duplicate
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
       - name: Tag the published version

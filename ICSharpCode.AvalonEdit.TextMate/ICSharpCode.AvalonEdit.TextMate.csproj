@@ -15,10 +15,20 @@
     <AssemblyOriginatorKeyFile>..\ICSharpCode.AvalonEdit\ICSharpCode.AvalonEdit.snk</AssemblyOriginatorKeyFile>
     <Company>ic#code</Company>
     <Copyright>2000-2025 AlphaSierraPapa for the SharpDevelop Team</Copyright>
-    <Description>TextMate grammar highlighting (via TextMateSharp) for the OpenAvalon AvalonEdit fork.</Description>
+    <Description>Highlighting with TextMate grammars, through TextMateSharp, for LeXtudio.Editor.OpenAvalon, LeXtudio's build of ic#code's AvalonEdit for OpenAvalon.</Description>
+    <Authors>AvalonEdit Contributors, LeXtudio</Authors>
+    <PackageProjectUrl>https://github.com/lextudio/AvalonEdit</PackageProjectUrl>
     <RepositoryUrl>https://github.com/lextudio/AvalonEdit</RepositoryUrl>
+    <PackageTags>wpf;textmate;syntax-highlighting;avalonedit;openavalon;macos;linux;cross-platform</PackageTags>
+    <PackageIcon>company_logo_512.png</PackageIcon>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <!-- The symbols go to nuget.org in a .snupkg; Source Link comes with the .NET SDK. -->
+    <DebugType>portable</DebugType>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
     <NoWarn>$(NoWarn);NU5104</NoWarn>
     <Version>6.3.1.123</Version>
     <AssemblyVersion>6.3.1.123</AssemblyVersion>
@@ -27,7 +37,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <None Include="..\README.md" Pack="true" PackagePath="\" Link="README.md" />
+    <None Include="..\Packaging\README.md" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="..\Packaging\company_logo_512.png" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="..\LICENSE" Pack="true" PackagePath="\" Visible="false" />
     <PackageReference Include="TextMateSharp" Version="3.0.0-preview.1" />
   </ItemGroup>
   <ItemGroup>

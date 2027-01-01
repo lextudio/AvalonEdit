@@ -3,7 +3,7 @@
        single net10.0 target via OpenAvalon.Sdk instead of the upstream
        net8.0-windows;net10.0-windows;net462 multi-target, WinForms dropped (the 3 WinForms usages
        in TextArea/InsightWindow/CompletionWindowBase are patched out - see the "stop caring about
-       WinForms" comments there), and SourceLink removed (no CI/package publishing here). Resource/
+       WinForms" comments there), and the SourceLink package removed (the .NET SDK has it). Resource/
        EmbeddedResource item groups are kept verbatim from upstream master. -->
   <PropertyGroup>
     <!-- Keep this independently versioned fork insulated when checked out below OpenDevelop. -->
@@ -19,10 +19,20 @@
     <AssemblyOriginatorKeyFile>ICSharpCode.AvalonEdit.snk</AssemblyOriginatorKeyFile>
     <Company>ic#code</Company>
     <Copyright>2000-2025 AlphaSierraPapa for the SharpDevelop Team</Copyright>
-    <Description>AvalonEdit is the WPF-based text editor used in SharpDevelop.</Description>
+    <Description>LeXtudio's build of AvalonEdit, the WPF text editor by ic#code, for OpenAvalon: it runs on Windows, macOS and Linux. Not an official package of the AvalonEdit project; for Microsoft's WPF use the package AvalonEdit.</Description>
+    <Authors>AvalonEdit Contributors, LeXtudio</Authors>
+    <PackageProjectUrl>https://github.com/lextudio/AvalonEdit</PackageProjectUrl>
     <RepositoryUrl>https://github.com/lextudio/AvalonEdit</RepositoryUrl>
+    <PackageTags>wpf;text-editor;avalonedit;openavalon;macos;linux;cross-platform</PackageTags>
+    <PackageIcon>company_logo_512.png</PackageIcon>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <!-- The symbols go to nuget.org in a .snupkg; Source Link comes with the .NET SDK. -->
+    <DebugType>portable</DebugType>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
     <!-- The public upstream version is retained by request, while this fork intentionally depends on the
          OpenAvalon preview packages. -->
     <NoWarn>$(NoWarn);NU5104</NoWarn>
@@ -46,7 +56,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="..\README.md" Pack="true" PackagePath="\" Link="README.md" />
+    <None Include="..\Packaging\README.md" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="..\Packaging\company_logo_512.png" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="..\LICENSE" Pack="true" PackagePath="\" Visible="false" />
     <None Remove="Search\next.png" />
     <None Remove="Search\prev.png" />
     <None Remove="themes\RightArrow.cur" />
